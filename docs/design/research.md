@@ -1,5 +1,25 @@
 # Research: the proof desk
 
+## First-use review · 12 December 2026
+
+The observed blank form did not show the manual workflow or surface PDF
+requirements until late. The improved first screen lets a setter try the
+complete file workflow or start their own task. The following references
+were reviewed as text on 12 December 2026.
+
+- [Refero’s Cursor reference](https://styles.refero.design/style/4e3b4717-84c8-4599-baaf-a343c3d619b6)
+  informed the restrained hierarchy and separators. Studio keeps its existing
+  accent, type and theme choices.
+- [VS Code’s entry points](https://code.visualstudio.com/docs/agents/agents-tutorial)
+  informed shared commands for welcome and keyboard use. Studio keeps manual
+  authoring central, with no separate AI window.
+- [Kattis problemtools](https://github.com/Kattis/problemtools) pairs example
+  packages with runnable checks. Beacon Ring uses Studio’s actual verifier
+  and a fresh copy so visitors can experiment without changing the source.
+
+The narrow walkthrough showed a wrapped toolbar and an old notice carrying
+over on problem changes. Both were addressed. No interviews were conducted.
+
 ## Workspace consolidation · 12 December 2026
 
 The same problem setter needs to move between writing, testing, investigating

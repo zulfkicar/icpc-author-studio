@@ -662,7 +662,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 4 and parts[3] == "studio":
                     with workspace_lock(slug):
                         info = workspace.summary(slug)
-                        return self.send_json({**info, "archive": workspace.archive_status(slug, info["workflow"])})
+                        return self.send_json({**info, "archive": workspace.archive_status(slug, info["workflow"]),
+                                               "statementStarted": workspace.statement_started(slug)})
                 if len(parts) == 4 and parts[3] == "studio-review":
                     with workspace_lock(slug):
                         return self.send_json(workspace.studio_review(slug, (query.get("snapshot") or [None])[0],
@@ -808,6 +809,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/studio/editor-tool":
                 return self.send_json(studio.editor_tool(self.read_json()))
+            if path == "/api/studio/beacon-ring":
+                self.drain_body()
+                return self.send_json(workspace.create_beacon_ring(), 201)
             if path == "/api/studio/sample":
                 body = self.read_json()
                 return self.send_json(studio_sample.create(chat_service(), body.get("clientRequestId"), workspace_lock), 201)

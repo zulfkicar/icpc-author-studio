@@ -24,16 +24,16 @@ The check executes both programs and the validator. It also compares the referen
 
 ## Try the workspace
 
-In a Python 3.13 virtual environment, install the [pinned dependencies](requirements.txt) and start a fresh copy of the example.
+In a Python 3.13 virtual environment, install the [pinned dependencies](requirements.txt) and start Studio.
 
 ```sh
 python -m pip install -r requirements.txt
-python -m examples.beacon_ring
+python -m author_studio
 ```
 
-Open [Beacon Ring](http://127.0.0.1:8787/#workspace=beacon-ring). In **Tests**, generate five cases starting at seed 1. Save them and build expected answers. In **Verify**, measure limits, verify the package and replay seed 2. **Export ZIP** requires approval of the verified revision.
+Open [Author Studio](http://127.0.0.1:8787/) and choose **Open a working copy** under Beacon Ring. Generate five cases starting at seed 1. Save them and build expected answers. Follow **Checklist** to measure limits, verify the package and replay seed 2. **Export ZIP** requires approval of the verified revision.
 
-Full verification builds the statement with `pdflatex`. No API key, judge server or C++ compiler is needed for this example. For your own problems, start `python -m author_studio`. Only run trusted programs and TeX on the host.
+**Check setup** shows which tools Studio can find. Full verification builds the statement with `pdflatex`. No API key, judge server or C++ compiler is needed for this example. Only run trusted programs and TeX on the host.
 
 [Installation and toolchains](docs/SETUP.md) · [Workspace guide](docs/STUDIO-WORKFLOWS.md) · [Local trust boundaries](SECURITY.md)
 

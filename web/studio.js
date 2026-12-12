@@ -10,7 +10,7 @@
   const models = new Map();
   const completedRuns = new Map();
   const state = { runId: null, linkState: "loading", title: null, slug: "", files: [], artifacts: [], selected: "", mode: "edit",
-    layout: "chat", width: 52, output: 228, font: 17, info: null, view: null, job: null };
+    layout: "chat", width: 52, output: 310, font: 17, info: null, view: null, job: null };
   const buttons = [...document.querySelectorAll("[data-operation]")];
   let editor, monacoPromise, currentOutput, alertTimer, pendingCopy, pendingCopyScope, requests = 0;
   let openRequest = 0, outputOwner = null, outputEpoch = 0, latestJob = 0;
@@ -172,10 +172,10 @@
       const keys = vertical ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
       if (!keys.includes(event.key) && event.key !== "Home" && event.key !== "End") return;
       event.preventDefault();
-      update(event.key === "Home" ? (vertical ? 52 : 228) : event.key === "End" ? max :
+      update(event.key === "Home" ? (vertical ? 52 : 310) : event.key === "End" ? max :
         state[property] + (event.key === keys[0] ? 1 : -1) * (vertical ? 3 : 20));
     };
-    element.ondblclick = () => update(vertical ? 52 : 228);
+    element.ondblclick = () => update(vertical ? 52 : 310);
   }
   function theme(value) {
     value = value === "system" ? (systemDark.matches ? "dark" : "light") : value;
@@ -301,7 +301,7 @@
     }
     const form = $("section-form");
     form.querySelector("p").textContent = "";
-    form.onsubmit = event => {
+    form.onsubmit = task(async event => {
       event.preventDefault();
       if (record !== active() || record.text !== original) {
         form.querySelector("p").textContent = "The statement changed. Review the draft before applying sections.";
@@ -320,8 +320,9 @@
       else { edited(record, text); fallback.value = text; }
       $("section-dialog").close();
       paintMeta();
-      $("studio-save").focus();
-    };
+      if (event.submitter === $("save-sections")) await save(record);
+      else $("studio-save").focus();
+    });
     $("section-dialog").showModal();
     $("section-task").focus();
   };
@@ -627,16 +628,68 @@
   }
 
   let manualProblems = [];
+  let installed = {};
+
+  function showChecklist(title, intro, rows, help) {
+    const dialog = $("studio-checklist");
+    $("check-title").textContent = title;
+    $("check-intro").textContent = intro;
+    $("check-help").textContent = help;
+    const items = $("check-items");
+    items.replaceChildren();
+    for (const [name, detail, done, go] of rows) {
+      const row = go ? button(undefined, () => { dialog.close(); go(); }) : node("div");
+      row.className = "check-row";
+      row.dataset.done = String(done);
+      const body = node("span");
+      body.append(node("strong", name), node("small", detail, "muted"));
+      const marker = node("span", done ? "✓" : "○", "check-mark");
+      marker.setAttribute("aria-label", done ? "Present" : "Pending");
+      row.append(marker, body);
+      if (go) row.append(node("span", "→"));
+      items.append(row);
+    }
+    if (!dialog.open) dialog.showModal();
+  }
+  $("open-setup").onclick = task(async () => {
+    await recentProblems();
+    const rows = [
+      ["python","Python","Reference solutions, validators and generators"],
+      ["pdflatex","LaTeX","Install pdflatex and the statement packages before verifying a ZIP."],
+      ["gpp","C++","Optional. Install g++ to compile C++ solutions."],
+      ["javac","Java","Optional. Install a JDK to compile Java solutions."],
+    ].map(([id,name,help]) => [name, installed[id] ? "Found on the server" : help, Boolean(installed[id])]);
+    showChecklist("Check setup", "These checks look for installed commands. Running Verify checks the actual package.", rows,
+      "You can write a problem without a provider. Only run trusted code and LaTeX on your machine.");
+  });
+  $("start-guide").onclick = () => tools("guide");
+  $("manual-example").onclick = task(async event => {
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    try {
+      const created = await api("/api/studio/beacon-ring", {});
+      if ($("workspace-start").hidden) { await recentProblems(); return; }
+      await openManual(created.slug);
+      if (state.slug === created.slug) {
+        await openFile("submissions/wrong_answer/line.py", {pinned:true});
+        openOutput("tests");
+      }
+    } finally { trigger.disabled = false; }
+  });
 
   async function recentProblems() {
     const data = await api("/api/state");
+    installed = data.tools || {};
+    $("tool-summary").textContent = installed.pdflatex
+      ? "Python and LaTeX detected" : "LaTeX needed for PDF verification";
     manualProblems = (data.workspaces || []).sort((a, b) => (b.created || "").localeCompare(a.created || ""));
     const recent = $("studio-recent");
     recent.replaceChildren();
-    if (manualProblems.length) recent.append(node("label", "Saved problems"));
+    if (manualProblems.length) recent.append(node("div", "Saved problems", "recent-heading"));
     for (const item of manualProblems.slice(0, 12)) {
       const entry = button(item.name || item.slug, task(() => openManual(item.slug)));
       entry.title = item.slug;
+      entry.dataset.mark = (item.name || item.slug).trim().slice(0,1).toUpperCase();
       entry.setAttribute("aria-current", String(item.slug === state.slug));
       recent.append(entry);
     }
@@ -644,6 +697,7 @@
   function startScreen(show) {
     $("workspace-start").hidden = !show;
     document.body.toggleAttribute("data-start", show);
+    document.title = show ? "New problem · Author Studio" : "Author Studio";
     $("studio-skip").textContent = show ? "Skip to problem name" : "Skip to conversation";
     if (show) $("manual-name").focus();
     else requestAnimationFrame(() => editor?.layout());
@@ -653,12 +707,14 @@
     document.body.toggleAttribute("data-manual", manual);
     $("manual-title").hidden = $("manual-rename").hidden = !manual;
     $("manual-title").textContent = manual ? state.info.meta.name || state.slug : "";
+    if ($("workspace-start").hidden) document.title = (manual ? $("manual-title").textContent : state.title || "Chat") + " · Author Studio";
     $("chat-workspace").hidden = !state.slug || !state.info;
     $("chat-link-label").hidden = !manual;
     $("chat-link").dataset.slug = manual ? state.slug : "";
   }
   function newProblem() {
     rememberPlace();
+    if (!$("studio-alert").querySelector("button")) $("studio-alert").hidden = true;
     $("manual-back").hidden = !(state.slug || state.runId || composer.value);
     startScreen(true);
     showManualHeader();
@@ -958,11 +1014,27 @@
   };
   window.addEventListener("studio-history", () => tools("history"));
   function openCommands() {
+    if (!$("workspace-start").hidden) {
+      navigation.open("commands", () => [
+        {title:"Open problem",shortcut:"Alt+P",run:openProblems},
+        {title:"New problem",run:newProblem},
+        {title:"Open Beacon Ring",detail:"Create a working copy with Python programs",run:()=>$("manual-example").click()},
+        {title:"Check setup",keywords:"tools Python compiler LaTeX",run:()=>$("open-setup").click()},
+        {title:"Quick guide",keywords:"help shortcuts",run:()=>tools("guide")},
+        {title:"AI settings",keywords:"configure provider settings model API key",run:openAISettings},
+        {title:"Preferences",keywords:"Isolate Judge0 runners tokens fallback limits",run:()=>tools("preferences")},
+        {title:"New AI conversation",run:()=>$("collab-new").click()},
+        {title:"Open Canal Bookings sample",detail:"Scripted chat",run:task(()=>openSample())}
+      ]);
+      return;
+    }
     navigation.open("commands", () => [
       { title: "Open problem", shortcut: "Alt+P", run: openProblems },
       { title: "Open file", shortcut: "Alt+O", run: openFileSearch },
       { title: "Rename problem", shortcut: "F2", run: () => ($("manual-rename").hidden ? $("studio-name-problem") : $("manual-rename")).click() },
       { title: "New problem", run: newProblem },
+      { title: "Check setup", keywords:"compiler tools Python LaTeX", run: () => $("open-setup").click() },
+      ...(!state.runId && state.slug ? [{title:"Package checklist",run:()=>$("progress-open").click()}] : []),
       { title: "Tests", keywords: "generate sample secret input", run: () => openOutput("tests") },
       { title: "Open Canal Bookings sample", detail: "Scripted chat and a separate judge package", run: task(() => openSample()) },
       { title: "Start a fresh sample", run: task(() => openSample(true)) },
@@ -1008,6 +1080,57 @@
     } finally { openingSample = false; }
   }
   window.addEventListener("studio-open-sample", task(() => openSample()));
+  function paintProgress(info) {
+    const strip = $("package-next");
+    strip.hidden = Boolean(state.runId || !info);
+    if (strip.hidden) return;
+    const paths = new Map(info.tree.filter(f => f.type === "file").map(f => [f.path, f.size]));
+    const pick = re => [...paths.keys()].find(p => re.test(p) && paths.get(p));
+    const statement = [...paths.keys()].find(p => /^(problem_statement|statement)\/problem.en.tex$/.test(p));
+    const sample = pick(/^data\/sample\/.+\.in$/);
+    const reference = pick(/^submissions\/accepted\/.+\.(cpp|c|cc|cxx|py|java)$/i);
+    const wrong = pick(/^submissions\/(wrong_answer|wrong_solutions|time_limit_exceeded)\/.+\.(cpp|c|cc|cxx|py|java)$/i);
+    const validator = pick(/^input(_format)?_validators\/.+/);
+    const inputs = [...paths.keys()].filter(p => /^data\/.+\.in$/.test(p));
+    const secret = pick(/^data\/secret\/.+\.in$/);
+    const answers = inputs.filter(p => paths.get(p.replace(/\.in$/, ".ans"))).length;
+    const edit = (path, role, sections = false) => task(async () => {
+      if (!$("studio-output").hidden) closeOutput();
+      const draft = [...models.values()].find(r => r.slug === info.slug && dirty(r) &&
+        (r.path === path || (role && r.path.startsWith(role + "."))));
+      const target = draft?.path || path;
+      if (!target) { fileDraft(null, role); return; }
+      await openFile(target, {pinned:true});
+      if (sections && active()?.path === target && !$("statement-sections").hidden) $("statement-sections").click();
+    });
+    const output = name => () => openOutput(name);
+    const verified = info.workflow.nextAction !== "verify";
+    const ready = info.archive.status === "ready";
+    const rows = [
+      ["Write statement", "Task, formats and constraints", info.statementStarted, edit(statement, "", true)],
+      ["Add sample input", sample || "Save a small worked case", !!sample,
+        edit(sample || (paths.has("data/sample/01.in") ? "data/sample/01.in" : ""), "data/sample/sample.in")],
+      ["Add reference", reference || "A solution you expect to pass", !!reference, edit(reference, "submissions/accepted/reference")],
+      ["Add validator", validator || "Reject invalid inputs and exit 42 on valid data", !!validator, edit(validator, "input_validators/validate")],
+      ["Add wrong solution", wrong || "A plausible mistake the tests should catch", !!wrong, edit(wrong, "submissions/wrong_answer/wrong")],
+      ["Build tests", secret ? "Inspect saved cases or generate more" : "Generate or write a secret input", !!secret, output("tests")],
+      ["Build answers", "Nonempty answer files · " + answers + " of " + inputs.length, !!secret && answers === inputs.length, output("answers")],
+      ["Measure limits", "Time the reference on saved tests", info.limitsMeasured, output("measure-limits")],
+      [info.lastStatus === "failed" ? "Inspect failures" : "Verify package",
+        info.stale ? "Saved files changed. Run verification again." : "Check validators, solutions, answers and PDF", verified, output("verify")],
+      ["Review changes", "Inspect files before approving this version", info.workflow.canExport, output("review")],
+      [ready ? "Download ZIP" : "Generate ZIP", "Prepare the DOMjudge archive", ready, output("export")],
+    ];
+    const next = (verified ? rows.find((r,i) => i >= 9 && !r[2]) : rows.find(r => !r[2])) || rows.at(-1);
+    if (verified) for (const row of rows.slice(0,9)) row[2] = true;
+    const count = rows.filter(r => r[2]).length;
+    $("progress-open").textContent = "Checklist " + count + "/" + rows.length;
+    $("progress-open").onclick = () => showChecklist(info.meta.name, "Saved package · " + count + " of " + rows.length + " steps checked", rows,
+      "You can work in any order. The checklist tracks saved files. Verify tests their behavior.");
+    $("progress-next").textContent = next[0] + " →";
+    $("progress-next").title = next[1];
+    $("progress-next").onclick = next[3];
+  }
   async function loadPackage(slug = state.slug) {
     if (!slug) return;
     const info = await api(packageApi("/studio", slug));
@@ -1016,6 +1139,7 @@
     state.info = info;
     showManualHeader();
     state.files = info.tree || [];
+    paintProgress(info);
     $("studio-package-label").textContent = (state.link?.syncTitle === false ? "Package · " : "") + (info.meta.name || slug);
     $("studio-new-file").hidden = $("studio-manage").hidden = false;
     $("studio-proof").disabled = !currentProof() && !state.files.some(f=>f.type==="file" && navigation.category(f.path)==="Proof and editorial");
@@ -1471,6 +1595,8 @@
       button("Add generator", () => add("generators/generate")),
       button("Build expected answers", () => openOutput("answers")));
     if (generators.length) {
+      const firstExample = info.example === "beacon-ring" && !inputs.some(f=>f.path.startsWith("data/secret/"));
+      if (firstExample) outputBody.prepend(node("p", "Beacon Ring · Generate seeds 1–5, then inspect and save the inputs. Both solutions pass the sample.", "example-tip"));
       const form = node("form", undefined, "studio-generator");
       const source = node("select");
       for (const item of generators) source.append(new Option(item.path, item.path));
@@ -1483,6 +1609,7 @@
         form.append(wrapper);
       }
       form.append(node("button", "Generate tests", "primary"));
+      if (firstExample) count.value = 5;
       form.onsubmit = task(async event => {
         event.preventDefault();
         if (dirty(models.get(fileKey(source.value)))) { showNotice("Save the generator before running it."); return; }
@@ -1491,13 +1618,13 @@
       });
       outputBody.append(form, node("p", "Runs the saved generator once per seed on standard input. Review the output before saving.", "muted"));
     }
-    outputBody.append(node("h3", inputs.length + " saved inputs"));
+    outputBody.append(node("h3", inputs.length + (inputs.length === 1 ? " saved input" : " saved inputs")));
     for (const { path } of inputs) {
       const answer = path.replace(/\.in$/, ".ans");
       const row = node("div", undefined, "studio-test-row");
       const open = target => task(async () => { closeOutput(); await openFile(target, { pinned: true }); });
       row.append(node("strong", path.slice(5)), button("Input", open(path)),
-        hasSavedFile(answer) ? button("Answer", open(answer)) : node("span", "Needs answer", "muted"),
+        info.tree.some(f=>f.path === answer && f.size) ? button("Answer", open(answer)) : node("span", "Needs answer", "muted"),
         button("Run case", () => prepareRun({ casePath: path, path: active()?.path.startsWith("submissions/")
           ? active().path : info.tree.find(item => item.path.startsWith("submissions/accepted/") && runnable(item.path))?.path })));
       outputBody.append(row);
@@ -1510,14 +1637,14 @@
       const path = "data/secret/seed-" + item.seed + ".in";
       const taken = hasSavedFile(path) || dirty(models.get(fileKey(path))) || savedDraft(slug, path);
       const details = node("details", undefined, "studio-test");
-      details.open = data.cases.length < 4;
+      details.open = data.cases.length < 4 || item.valid === false || (state.info?.example === "beacon-ring" && item.seed === 2);
       const status = item.valid === false ? "Rejected · " + item.message :
         taken ? "Already exists" : item.valid ? "Valid" : "No validator";
       details.append(node("summary", path + " · " + status), node("pre", item.input));
       outputBody.append(details);
       if (!taken && item.valid !== false) available.push({ path, content: item.input });
     }
-    const saveCases = button("Save " + available.length + " new tests", task(async () => {
+    const saveCases = button(available.length ? "Save " + available.length + (available.length === 1 ? " new test" : " new tests") : "No new tests to save", task(async () => {
       saveCases.disabled = true;
       const epoch = outputEpoch;
       let saved = 0, snapshot = data.snapshot;
@@ -1570,6 +1697,15 @@
   function section(title, content) {
     outputBody.append(node("h3", title), node("pre", content));
   }
+  function compareOutputs(actual, expected, label = "Expected") {
+    const pair = node("div", undefined, "compare-output");
+    for (const [heading,value] of [["Standard output",actual],[label,expected]]) {
+      const side = node("div");
+      side.append(node("strong",heading),node("pre",value || "(empty)"));
+      pair.append(side);
+    }
+    return pair;
+  }
   function paintRunResult(data) {
     freshness(data.snapshot);
     outputBody.append(button("New run", () => openOutput("run", true)));
@@ -1601,13 +1737,13 @@
     outputBody.append(node("p", data.path + " · " + (data.timedOut ? "Timed out"
       : data.backend ? data.status + " · " + data.ms + " ms" + (data.memory != null ? " · " + data.memory + " KiB" : "")
       : data.stage === "compile" ? "Compile failed" : "exit " + data.exitCode + " · " + data.ms + " ms")));
-    section("Standard output", data.stdout || "(empty)");
     if (data.comparison) {
-      section(data.comparison.matches ? "Matches expected output" : "Output mismatch", "Expected · " +
-        data.comparison.source + "\n" + (data.comparison.expected || "(empty)"));
+      outputBody.append(node("h3", data.comparison.matches ? "Matches expected output" : "Output mismatch",
+        data.comparison.matches ? "match-result" : "mismatch-result"));
+      outputBody.append(compareOutputs(data.stdout, data.comparison.expected, "Expected · " + data.comparison.source));
       outputBody.append(node("p", "Manual token comparison. Use Verify for the package checker.", "muted"));
       if (data.runSetup?.receipt) outputBody.append(node("p", `Expected output attached from receipt ${data.runSetup.receipt.id}.`, "muted"));
-    }
+    } else section("Standard output", data.stdout || "(empty)");
     if (data.stderr) section("Diagnostics", data.stderr);
     for (const loc of data.diagnostics || []) outputBody.append(button(`Open ${loc.path.split("/").at(-1)}:${loc.line}`,
       task(() => openDiagnostic(data, loc))));
@@ -1675,7 +1811,14 @@
     if (!info.limitsMeasured) outputBody.append(button("Measure limits", () => openOutput("measure-limits")));
     outputBody.append(button("Verify saved package", task(() => launchJob("verify", { writeAnswers: false })), "primary"));
     appendDraftNote();
-    if (!info.lastReport) { outputBody.append(node("p", "No verification report yet.")); return; }
+    if (!installed.pdflatex && !info.lastReport) outputBody.append(node("p","LaTeX was not detected. Install pdflatex to build the statement PDF.", "warning"),
+      button("Check setup", () => $("open-setup").click()));
+    if (!info.lastReport) {
+      outputBody.append(node("p", info.limitsMeasured ? "Ready to check the saved solutions, cases and statement." :
+        "Measure limits once the reference and test inputs are saved. Then verify the package."));
+      if (!state.runId) outputBody.append(button("Open checklist", () => $("progress-open").click()));
+      return;
+    }
     if (info.previousVerification) outputBody.append(node("p", "Earlier verified package · " +
       revisionLabel(info.previousVerification.snapshot) + " · " + receiptDate(info.previousVerification.at), "muted"));
     paintReport(info.lastReport);
@@ -1702,9 +1845,12 @@
   function paintReport(report) {
     const current = state.info?.snapshot === report.snapshot;
     const caption = report.status === "verified" ? (current ? "Package verified" : "Earlier verification passed") : "Verification " + report.status;
-    outputBody.append(node("h3", caption));
+    outputBody.append(node("h3", caption, current && report.status === "verified" ? "match-result" : "warning"));
     freshness(report.snapshot);
     outputBody.append(node("p", "Package checks · " + receiptDate(report.at), "muted"));
+    if (current && report.status === "verified") {
+      outputBody.append(button("Review & export ZIP", () => openOutput("export"), "primary"));
+    }
     const failures = report.errors || [];
     const findings = [...failures, ...(report.warnings || [])];
     const tests = [...(report.tests || [])].filter(test => testPath(test));
@@ -1741,7 +1887,8 @@
         for (const failure of result.failures || []) {
           const details = node("details");
           details.append(node("summary", failure.path + " · " + failure.verdict),
-            node("pre", "Expected\n" + failure.expected + "\nActual\n" + (failure.actual || "(no output)")));
+            compareOutputs(failure.actual, failure.expected));
+          if (current && state.info.example === "beacon-ring" && failure === result.failures[0]) details.open = true;
           if (current) details.append(button("Replay failing case", () => prepareRun({ path: result.path, casePath: failure.path })));
           negative.append(details);
         }
@@ -2167,6 +2314,9 @@
         if (jobVisible(job)) {
           outputBody.replaceChildren();
           outputStatus.textContent = message;
+          const retryMode = mode === "generate" ? "tests" : mode;
+          outputBody.append(button("Back to " + operationNames[retryMode].toLowerCase(),
+            () => openOutput(retryMode, true)), button("Check setup", () => $("open-setup").click()));
           if (result.phase === "timed_out" && result.workerActive) {
             outputBody.append(node("p", "The worker is still releasing the workspace."));
           }
@@ -2197,6 +2347,7 @@
         if (data.outputs?.length) outputBody.append(node("p", "Written · " + data.outputs.slice(0, 12).map(item => item.path).join(", ") +
           (data.outputs.length > 12 ? ` and ${data.outputs.length - 12} more` : ""), "muted"));
         if (data.ok && data.references?.length > 1) outputBody.append(node("p", "The saved references agreed on all generated answers."));
+        if (data.ok && !info?.limitsMeasured) outputBody.append(button("Measure limits", () => openOutput("measure-limits"), "primary"));
         outputBody.append(button("Open verification", () => openOutput("verify")));
       }
       if (mode === "measure-limits") {
@@ -2277,9 +2428,11 @@
   }
 
   async function selectPackage(slug, preserveDrawer = false) {
+    if (state.slug !== slug && !$("studio-alert").querySelector("button")) $("studio-alert").hidden = true;
     state.slug = slug || "";
     state.selected = "";
     state.info = null;
+    $("package-next").hidden = true;
     $("chat-workspace").hidden = true;
     state.files = [];
     $("studio-new-file").hidden = $("studio-manage").hidden = true;
@@ -2611,7 +2764,7 @@
     event.preventDefault();
     const name = $("manual-name").value.trim();
     if (!name) { $("manual-error").textContent = "Enter a problem name."; return; }
-    const submit = event.currentTarget.querySelector("button");
+    const submit = event.currentTarget.querySelector("button[type=submit]");
     submit.disabled = true;
     try {
       const idea = $("manual-idea").value.trim(), discuss = $("manual-discuss").checked;
@@ -2669,6 +2822,11 @@
       return;
     }
     if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (!$("workspace-start").hidden && ["o","r"].includes(key)) {
+        event.preventDefault();
+        task(openProblems)();
+        return;
+      }
       const shortcuts = event.shiftKey ? { o: reopenTab } :
         { k: openCommands, p: openProblems, o: openFileSearch, r: () => openOutput("run") };
       if (shortcuts[key] && !event.target.closest?.(".find-widget")) {
@@ -2691,7 +2849,7 @@
   context.addEventListener("beforetoggle", event => { if (event.newState === "open") placeContext(); });
   context.addEventListener("toggle", event => contextTrigger.setAttribute("aria-expanded", String(event.newState === "open")));
   window.addEventListener("resize", () => { if (context.matches(":popover-open")) placeContext(); });
-  for (const [key, low, high, initial] of [["width", 28, 72, 52], ["output", 150, 550, 228], ["font", 14, 26, 18], ["codeFont", 12, 24, 15]]) {
+  for (const [key, low, high, initial] of [["width", 28, 72, 52], ["output", 150, 550, 310], ["font", 14, 26, 18], ["codeFont", 12, 24, 15]]) {
     state[key] = coerce(local.legacy("studio-" + key), low, high, initial);
   }
   for (const [id, property] of [["studio-reading-size", "font"], ["studio-code-size", "codeFont"]]) {

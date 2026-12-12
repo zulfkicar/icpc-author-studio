@@ -20,7 +20,7 @@
 <a id="studio-skip" class="skip" href="#collab-composer">Skip to conversation</a>
 <div class="studio-frame">
   <aside id="studio-conversations" class="studio-sidebar" aria-label="Problems">
-    <div class="studio-brand"><span class="brand-mark" aria-hidden="true">a</span><strong>Author Studio</strong></div>
+    <div class="studio-brand"><svg aria-hidden="true" viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#86e3c9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 7 2 16l8 9m12-18 8 9-8 9M19 4l-6 24"/></svg><strong>Author Studio</strong></div>
     <button type="button" id="studio-create">New problem <span aria-hidden="true">+</span></button>
     <button id="studio-open-problem" type="button" aria-keyshortcuts="Alt+P">Open problem <kbd aria-hidden="true">Alt+P</kbd></button>
     <button type="button" id="collab-new">New AI conversation</button>
@@ -67,12 +67,13 @@
     <div class="studio-scene" data-layout="chat">
       <section id="workspace-start" hidden aria-labelledby="start-heading">
         <div class="start-content">
+          <div class="start-main">
+          <div class="start-kicker">Problem authoring</div>
           <h2 id="start-heading">Create a problem</h2>
-          <p class="muted">Start with the statement. Add solutions and tests as you go.</p>
+          <p class="muted">Write a statement, test your solutions and prepare a DOMjudge package. No account required.</p>
           <form id="manual-create">
             <label for="manual-name">Problem name</label>
-            <div class="start-fields"><input id="manual-name" maxlength="100" required autocomplete="off">
-              <button class="primary" type="submit">Create workspace</button></div>
+            <div class="start-fields"><input id="manual-name" placeholder="e.g. Night Trains" maxlength="100" required autocomplete="off"></div>
             <details class="problem-extra"><summary>Problem details</summary>
               <label>Idea <textarea id="manual-idea" rows="3" placeholder="What should contestants solve?"></textarea></label>
               <div class="tools-pair"><label>Author <input id="manual-author" maxlength="100" placeholder="Author"></label>
@@ -80,11 +81,39 @@
               <label class="tool-choice"><input type="checkbox" id="manual-discuss"> Open this idea in chat after creation</label>
             </details>
             <p id="manual-error" class="warning" role="alert"></p>
+            <div class="start-cta"><button class="primary" type="submit">Create workspace <span aria-hidden="true">→</span></button>
+              <button id="manual-open" type="button">Open existing problem</button>
+              <button id="manual-back" type="button" hidden>Cancel</button></div>
           </form>
-          <button id="manual-open">Open existing problem</button>
-          <button id="manual-chat">Start with AI</button>
-          <button id="manual-sample">Try sample</button>
-          <button id="manual-back" hidden>Cancel</button>
+          <div class="start-alternatives">
+            <button id="manual-chat">Start with AI</button>
+            <button id="manual-sample">Try scripted chat sample</button>
+          </div>
+          </div>
+          <aside class="start-example" aria-labelledby="example-title">
+            <div class="ring-art" aria-hidden="true">
+              <svg viewBox="0 0 320 170" fill="none">
+                <g stroke="#699992" opacity=".34"><circle cx="160" cy="85" r="103"/><circle cx="160" cy="85" r="79"/><circle cx="160" cy="85" r="46"/><path d="M0 85h320M160 0v170" stroke-dasharray="3 6"/></g>
+                <circle cx="160" cy="85" r="61" stroke="#699992" stroke-width="2" stroke-dasharray="4 5"/>
+                <path d="M107 54a61 61 0 0 1 106 0" stroke="#8ef1cb" stroke-width="4"/>
+                <g fill="#8ef1cb" opacity=".15"><circle cx="107" cy="54" r="28"/><circle cx="213" cy="54" r="28"/></g>
+                <g fill="#8ef1cb"><circle cx="107" cy="54" r="16"/><circle cx="213" cy="54" r="16"/></g>
+                <circle cx="160" cy="146" r="16" stroke="#81a6a2" stroke-width="2" fill="#142a2b"/>
+                <g text-anchor="middle" font-size="16" font-weight="700" font-family="monospace" fill="#11322d"><text x="107" y="60">1</text><text x="213" y="60">1</text><text x="160" y="152" fill="#c0d7d4">0</text></g>
+              </svg>
+            </div>
+            <div class="example-copy">
+              <div class="start-kicker">Hands-on example</div>
+              <h3 id="example-title">Beacon Ring</h3>
+              <p class="muted">Two solutions pass the sample. Generate five tests to find the one that misses a run across the ends of the ring.</p>
+              <button id="manual-example">Open a working copy <span aria-hidden="true">↗</span></button>
+            </div>
+          </aside>
+          <div id="start-environment">
+            <button id="open-setup">Check setup</button>
+            <span id="tool-summary" class="muted" role="status"></span>
+            <button id="start-guide">Quick guide</button>
+          </div>
         </div>
       </section>
 <section id="collab-panel" class="collab-panel" hidden aria-label="Conversation">
@@ -170,7 +199,11 @@
       <div id="studio-split" class="studio-split" role="separator" tabindex="0" aria-controls="studio-workspace" aria-orientation="vertical" aria-label="Resize chat and files" title="Arrow keys to resize. Home to reset." aria-valuemin="28" aria-valuemax="72" aria-valuenow="52"></div>
       <section id="studio-workspace" class="studio-workspace" aria-label="Problem workspace">
         <header class="studio-workspace-head">
-          <div><strong>Workspace</strong><small id="studio-package-label">Conversation artifacts</small></div>
+          <div class="workspace-label"><strong>Workspace</strong><small id="studio-package-label">Conversation artifacts</small></div>
+          <div id="package-next" hidden>
+            <button id="progress-open" aria-haspopup="dialog">Checklist</button>
+            <button id="progress-next"></button>
+          </div>
           <div class="studio-spacer"></div>
           <button id="studio-toggle-tree" type="button" aria-controls="studio-tree" aria-expanded="true">Hide tree</button>
           <button id="studio-package" type="button">Package…</button>
@@ -307,6 +340,13 @@
     <p id="studio-file-error" role="alert"></p>
   </form>
 </dialog>
+<dialog id="studio-checklist" aria-labelledby="check-title">
+  <form method="dialog"><button aria-label="Close checklist">×</button></form>
+  <h2 id="check-title">Package checklist</h2>
+  <p class="muted" id="check-intro"></p>
+  <div id="check-items"></div>
+  <p class="muted" id="check-help"></p>
+</dialog>
 <dialog id="attach-files" aria-labelledby="attach-title">
   <h2 id="attach-title">Attach saved files</h2>
   <p class="muted">Adds excerpts to your draft for review. Secret tests and answers stay private.</p>
@@ -386,7 +426,7 @@
     <label for="section-output">Output format</label><textarea id="section-output" rows="2" required></textarea>
     <label for="section-bounds">Constraints · one per line</label><textarea id="section-bounds" rows="3" required></textarea>
     <label for="section-notes">Notes (optional)</label><textarea id="section-notes" rows="2"></textarea>
-    <button class="primary">Apply to draft</button>
+    <div class="section-actions"><button>Apply to draft</button><button id="save-sections" class="primary">Save statement</button></div>
     <p role="alert" class="warning"></p>
   </form>
 </dialog>

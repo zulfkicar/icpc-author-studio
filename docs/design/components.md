@@ -1,5 +1,10 @@
 # Component inventory and decisions
 
+The welcome form, setup check and saved-package checklist reuse the existing
+native controls, dialog pattern and focus treatment. The ring illustration
+is an original inline SVG. No additional library or external asset is required.
+The CLI launcher and the in-app example load the same fixed source files.
+
 Workspace tools use the same native dialog, form controls and theme as AI
 settings. The sidebar, Manage, chat and Commands invoke the same views.
 File actions share the saved package revision and editor models. The existing

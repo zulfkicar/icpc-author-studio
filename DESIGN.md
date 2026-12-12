@@ -2,6 +2,18 @@
 
 ## Manual authoring first
 
+The [welcome screen](docs/images/studio-welcome.png) pairs one primary creation
+form with an editable example. A small diagram shows how the endpoints of a
+binary ring meet. Example creation never runs code. Setup reports command
+availability without disclosing paths. Offer the scripted chat explicitly as
+a separate optional action.
+
+In a manual workspace, place the saved checklist and the next useful action
+beside the file controls. A file being present is a preparation signal.
+Verification, approval and archive availability must come from the current
+server revision. Keep output comparisons side by side, allow long values to
+wrap, and free vertical space while the narrow results panel covers the editor.
+
 The primary object is a named problem on disk. On an empty installation,
 start with a name, recent packages and an optional conversation. Open the
 statement in the workspace with task, input, output and constraint sections.

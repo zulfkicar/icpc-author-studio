@@ -747,11 +747,7 @@ def verify(slug: str, write_answers: bool = False, cancelled=None) -> dict:
     if limit_state.get("manual"):
         source = root / "problem_statement/problem.en.tex"
         if source.is_file():
-            text = source.read_text("utf-8", errors="replace")
-            placeholders = ("Describe the task here.", "Describe the input format here.",
-                            "Describe the output format here.", "Replace with the real constraints.",
-                            "Replace with notes, if any.")
-            if any(field in text for field in placeholders):
+            if not workspace.statement_started(slug):
                 checks.append({"name": "Statement", "status": "fail",
                                "detail": "Finish the statement using Edit sections and save it before verification."})
         if statement["status"] == "skip":

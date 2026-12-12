@@ -59,13 +59,16 @@ The checkout's local state and saved workspaces are mounted into the app.
 
 Use only trusted code and LaTeX on the local server. Studio runs programs on
 your machine. Install [the tools for your languages and PDF output](#install-local-tools-as-needed)
-before verifying a package.
+before verifying a package. The [start page](images/studio-welcome.png) offers
+**Check setup** for command detection and **Open a working copy** for a new
+editable Beacon Ring example. The example does not run programs automatically.
 
 1. Enter a problem name and choose **Create workspace**, or use **Open problem**
    to reopen a saved workspace. Start another with **New problem**.
-2. In the statement, open **Edit sections**. Write the task, input, output and
-   constraints. **Apply to draft** updates the LaTeX source. Review it and
-   **Save**. Custom LaTeX layouts can be edited directly in the source.
+2. Open **Write statement** or **Edit sections**. Write the task, input, output
+   and constraints. Choose **Save statement** to save directly or **Apply to draft**
+   to inspect the LaTeX first. Edit custom layouts directly in the source.
+   **Checklist** opens each step and tracks the saved package. You can work in any order.
 3. Open the sample `01.in`, write one real case and save it. Use the tree
    shortcuts or **New file** to add a reference solution, a deliberately wrong
    solution and an input validator. Save each file. The validator reads standard

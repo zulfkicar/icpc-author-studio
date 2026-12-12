@@ -1,5 +1,17 @@
 # Author Studio verification
 
+## Guided first use · 12 December 2026
+
+[The new journey](../../qa/engine_contracts/browser_first_use.mjs) exercises
+setup detection, section saving, checklist navigation and two independent
+copies of the same example. With the engine API blocked it went from the
+[welcome screen](../images/studio-welcome.png) to review of the verified package.
+Opening a second example preserved the first revision. The separate Beacon
+Ring browser test approved a disposable snapshot and verified the downloaded
+ZIP. The manual test also checked rejection of invalid inputs and stale downloads.
+The sample compatibility and keyboard tests covered 320 through 1440 CSS pixels.
+Live provider reasoning, remote execution and human usability remain untested here.
+
 ## Beacon Ring · 12 December 2026
 
 The [manual example](../../examples/beacon_ring/README.md) was exercised

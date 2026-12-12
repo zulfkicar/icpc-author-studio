@@ -12,8 +12,7 @@ def main():
     if not 1 <= args.port <= 65535:
         parser.error("Choose a port between 1 and 65535.")
 
-    source = Path(__file__).resolve().parent / "package"
-    scratch = source.parents[2] / "tmp"
+    scratch = Path(__file__).resolve().parents[2] / "tmp"
     scratch.mkdir(exist_ok=True)
     session = Path(tempfile.mkdtemp(prefix="beacon-ring-", dir=scratch))
     # Ignore account and worker overrides in this example process only.
@@ -32,15 +31,7 @@ def main():
 
     winutil.prepare()
     with server.ThreadingHTTPServer(("127.0.0.1", args.port), server.Handler) as http:
-        slug = workspace.create(
-            "Beacon Ring", "Count consecutive lit beacons around a circle.",
-            {"author": "Author Studio example", "shortName": "B", "license": "unknown",
-             "source": "Author Studio example"}, manual=True,
-        )["slug"]
-        for file in sorted(source.rglob("*")):
-            if file.suffix in {".tex", ".py", ".in", ".ans", ".yaml"} and file.is_file():
-                workspace.write_text(slug, file.relative_to(source).as_posix(),
-                                     file.read_text("utf-8"), source="example")
+        slug = workspace.create_beacon_ring()["slug"]
         print(f"Working copy: {workspace.ws_path(slug)}", flush=True)
         print(f"Open http://127.0.0.1:{args.port}/#workspace={slug}", flush=True)
         try:

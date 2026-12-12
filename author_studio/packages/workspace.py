@@ -35,6 +35,9 @@ TEXT_EXT = {
 }
 SKIP_DIRS = {".agent", ".git", "__pycache__", "node_modules", ".venv", "build", "tmp"}
 MAX_FILE = 2 * 1024 * 1024
+STATEMENT_FIELDS = ("Describe the task here.", "Describe the input format here.",
+                    "Describe the output format here.", "Replace with the real constraints.",
+                    "Replace with notes, if any.")
 
 
 def now() -> str:
@@ -292,6 +295,34 @@ def create(name: str, idea: str = "", meta: dict | None = None, *, manual: bool 
     return summary(slug)
 
 
+def create_beacon_ring() -> dict:
+    """Give the CLI and start screen the same editable, unverified example."""
+    source = TEMPLATES.parent / "examples" / "beacon_ring" / "package"
+    paths = ("problem.yaml", "problem_statement/problem.en.tex", "data/sample/01.in",
+             "data/sample/01.ans", "generators/beacons.py", "input_validators/validate.py",
+             "submissions/accepted/ring.py", "submissions/wrong_answer/line.py")
+    files = {path: (source / path).read_text("utf-8") for path in paths}
+    with _LOCK:
+        slug = create("Beacon Ring", "Count consecutive lit beacons around a circle.",
+                      {"author": "Author Studio example", "shortName": "B", "license": "unknown",
+                       "source": "Author Studio example"}, manual=True)["slug"]
+        for path, content in files.items():
+            write_text(slug, path, content, source="example")
+        st = state(slug)
+        st["example"] = "beacon-ring"
+        _save_state(slug, st)
+        return summary(slug)
+
+
+def statement_started(slug: str) -> bool:
+    for folder in ("problem_statement", "statement"):
+        path = ws_path(slug) / folder / "problem.en.tex"
+        if path.is_file():
+            text = path.read_text("utf-8", errors="replace")
+            return bool(text.strip()) and not any(field in text for field in STATEMENT_FIELDS)
+    return False
+
+
 def summary(slug: str) -> dict:
     st = state(slug)
     report = st.get("lastReport")
@@ -304,6 +335,7 @@ def summary(slug: str) -> dict:
     return {
         "slug": safe_slug(slug),
         "meta": st.get("meta", {}),
+        "example": st.get("example"),
         "lastStatus": status,
         "lastReport": report,
         "lastReview": st.get("lastReview"),

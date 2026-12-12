@@ -39,7 +39,9 @@ The [wrong solution](package/submissions/wrong_answer/line.py) scans only one co
 
 ## Verify and export in Studio
 
-After [local installation](../../docs/SETUP.md), run the following in your environment. Full verification requires a working LaTeX installation with the packages used by the [statement class](../../templates/icpcproblem.cls).
+For an ordinary editable copy, choose **New problem → Open a working copy** in Studio. Each click creates a separate problem. The example starts with the incorrect program open and five seeds selected, ready for inspection.
+
+For an isolated run after [local installation](../../docs/SETUP.md), use the command below. Full verification requires a working LaTeX installation with the packages used by the [statement class](../../templates/icpcproblem.cls).
 
 ```sh
 python -m examples.beacon_ring --port 8787

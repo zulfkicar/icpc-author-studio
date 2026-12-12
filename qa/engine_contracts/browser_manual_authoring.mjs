@@ -98,7 +98,7 @@ await withStudioBrowser(base, async ({ open, run, send, shot }) => {
     type($('.studio-generator input'), '0');
     $('.studio-generator').requestSubmit();
     await wait(() => output().includes('Rejected'), 'invalid seed');
-    check(!button('Save 1 new tests'), 'rejected preview cannot save');
+    check(!button('Save 1 new test') && output().includes('No new tests to save'), 'rejected preview cannot save');
     await press('Back to tests');
     await wait(() => $('.studio-generator'), 'generator');
     type($$('.studio-generator input')[1],'3');
@@ -111,7 +111,7 @@ await withStudioBrowser(base, async ({ open, run, send, shot }) => {
     await wait(() => output().includes('4 saved inputs'), 'case list');
     $('.studio-generator').requestSubmit();
     await wait(() => output().includes('Already exists'), 'protect earlier generated input');
-    check(!button('Save 1 new tests'), 'cannot replace existing cases');
+    check(!button('Save 1 new test') && output().includes('No new tests to save'), 'cannot replace existing cases');
     await press('Back to tests');
     await press('Build expected answers');
     await wait(() => output().includes('1 sample · 3 secret · 1 reference'), 'plan');
