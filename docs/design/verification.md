@@ -1,6 +1,86 @@
-# Verification: the proof desk
+# Author Studio verification
 
-For the current Studio, see [Release 4 verification](product-experience/RELEASE-4.md).
+## Beacon Ring · 12 December 2026
+
+The [manual example](../../examples/beacon_ring/README.md) was exercised
+through the existing Studio controls from an unpacked local source export.
+Real generator, validator and solution processes produced six cases and two
+wrong-answer witnesses. The browser captured [the report](../images/beacon-ring-verified.png)
+at 1280 × 1024 and [the replay](../images/beacon-ring-mobile.png) at 390 × 844.
+The release check approved a synthetic snapshot and inspected its downloaded
+ZIP. [Reproduce the check](../../examples/beacon_ring/README.md#browser-regression)
+
+## Workspace consolidation · 12 December 2026
+
+Inspected the two running interfaces and compared their controls to the
+workspace and engine routes. [The workflow map](../STUDIO-WORKFLOWS.md)
+records where the missing tasks moved. The final preview opened Preferences
+and AI settings in the same document. No link from Studio points to the old
+workbench.
+
+| Journey | Observed result |
+| --- | --- |
+| File and change actions | In Chrome, created Array Peaks with author and problem label, added a folder and Python source, moved the open file, compared versions and reverted a later edit. Monaco showed the restored source. |
+| File assistant and history | Created and renamed a chat, recovered its unsent draft and saved a snapshot. Confirmed that file removal and restoring a snapshot both present confirmation. Cancelled both. A separate SQLite check copied a real saved checkpoint without credentials and preserved its original. |
+| Studio chat | Switched between two workspaces, recovered the correct draft and sent the first message on an unconfigured test server. Confirmed its package link and unchanged title. No model reply was used as evidence. Tested attaching saved source, omitting answers and reopening the draft after reload. |
+| Settings and access | Saved write approval in isolated settings and checked it via HTTP. Enabled only file listing on a test folder and probed the local MCP process. The result stayed within the selected root. |
+| Local execution and release | Ran a saved Python sample and inspected recent runs. The full manual Longest Climb journey passed with the chat API blocked, real compilation, generation, wrong-answer replay, verification, approval, ZIP and rejection of an outdated download. |
+| Compatibility and layout | Separate scripted sample compatibility journey passed. Checked keyboard navigation, editor conflict recovery, touch interaction and accessibility tree in Chrome 158 at 320, 390, 640, 768, 1280 and 1440 CSS pixels, including forced colours and reduced motion. |
+
+36 focused Python checks passed, plus the Studio storage checks. Browser
+tests are in `qa/engine_contracts/browser_workspace_tools.mjs`,
+`browser_manual_authoring.mjs`, `browser_studio_release_four.mjs` and
+`browser_studio_accessibility.mjs`. Use disposable settings, engine and
+workspace roots for browser tests. The tools test changes test permissions
+and saves preferences. Generated screenshots, run histories and test ZIPs
+stay outside the repository.
+
+No live provider, hosted runner, remote Judge0 or Isolate service, screen
+reader or human study was exercised. The earlier DOMjudge import was not
+repeated in this consolidation pass. No destructive restore or delete was
+performed on user data.
+
+## AI settings inside Studio · 12 December 2026
+
+The original chat link and provider command navigated to the classic editor.
+The preview also forced live AI off at launch. Replaced those routes with a
+native Studio dialog and checked the same preview with the override removed.
+
+In Chrome, tested sidebar, chat, command search and direct link entry, rapid
+reopening, validation errors, key retention and closing without saving.
+Using an isolated settings file, changed the provider, confirmed the running
+server reported the new model and disabled live AI again. The unsent chat
+text, statement draft, editor cursor and URL survived. No provider requests
+were made. Checked desktop and 390px emulation. Live authentication remains untested.
+
+## Manual authoring recovery
+
+12 December 2026, Windows, Chrome 158, 1280 × 900 browser window and a
+390 × 844 emulated viewport. Local files, C++ compiler, Python, LaTeX and
+DOMjudge 9.0.1. No live provider. This was an implementation walkthrough
+and regression exercise. Independent setter usability remains unmeasured.
+
+| Check | Observed result |
+| --- | --- |
+| First use | An empty profile opened a focused name field. Creation opened the statement. Section edits, a refinement and rename persisted. |
+| Real programs | Wrote a C++ reference, a Python wrong solution, a Python validator and a Python generator in Studio. Seed 0 failed validation. Seeds 1–3 were previewed and saved. Repeating a seed could not replace the saved input. |
+| Run and investigate | One sample and three secret answers were 3, 2, 2, 3. Independent enumeration of all contiguous subarrays agreed. The non-strict solution failed three cases. Replay returned 5 instead of 3 for the sample. |
+| Approval | Measured limits, built the PDF and verified the package. Approval in the test workspace unlocked ZIP generation. Editing a case after download hid the link and the server refused the old URL with HTTP 409. |
+| Reopen and narrow layout | Reload restored the selected problem. The tests panel showed the four cases without page overflow. Export remained directly accessible. |
+| Optional chat | The full manual journey passed with Chrome blocking requests to `/api/engine/*`. The separate Release 4 compatibility journey also passed, including its scripted sample, explicit chat entry, draft recovery and forced colors. |
+| Import | Checked ZIP integrity, manifest hashes, sample text in the PDF and all four input/answer pairs. Imported the unchanged download into an isolated local contest with a matching external ID. The API returned a PDF statement, four tests and the renamed title. The admin lacked a team, so DOMjudge skipped jury submissions. No judgehost ran. |
+
+The manual check is [browser_manual_authoring.mjs](../../qa/engine_contracts/browser_manual_authoring.mjs).
+Run only against a disposable loopback instance with isolated workspace and
+engine roots. Set `ENGINE_UI_BASE` to its base URL without a trailing slash,
+`STUDIO_DISPOSABLE=1` and `STUDIO_RECOVERY_OUTPUT` to an existing empty output
+folder. Set `STUDIO_WITHOUT_CHAT=1` to repeat with the chat API blocked. The
+check captures screenshots and downloads the approved file before editing a
+case to check that stale downloads fail. The local contest import is separate.
+
+## Earlier proof desk checks
+
+See also [Release 4 verification](product-experience/RELEASE-4.md).
 
 Date: 2026-11-17. Environment: Windows 11, local `server.py` on
 `http://127.0.0.1:8787`, demo engine model + simulated worker, disposable

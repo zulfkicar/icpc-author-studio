@@ -35,6 +35,7 @@ from author_studio import mcp_server
 from author_studio.judging import verify
 from author_studio import winutil
 from author_studio.packages import workspace
+from author_studio.packages.problem_titles import validate_title
 from engine.model import SingleRequestOpenAIAdapter
 from engine.policy import PolicyDenied
 from engine.service import EngineService
@@ -213,6 +214,109 @@ def start_job(title: str, slug: str | None, fn, chat_id: str | None = None, *, o
     return queued
 
 
+def _live_override():
+    value = os.environ.get("AUTHOR_AGENT_ENGINE_LIVE_MODEL")
+    if value is not None:
+        return value == "1"
+    return False if os.environ.get("AUTHOR_AGENT_ENGINE_DEMO") == "1" else None
+
+
+def _public_settings():
+    return {**config.public(), "liveOverride": _live_override(),
+            "managedProviderFields": [field for field, env in (
+                ("apiKey", "AUTHOR_AGENT_API_KEY"), ("model", "AUTHOR_AGENT_MODEL"),
+                ("baseUrl", "AUTHOR_AGENT_BASE_URL"), ("isolateUrl", "AUTHOR_AGENT_ISOLATE_URL"),
+                ("isolateToken", "AUTHOR_AGENT_ISOLATE_TOKEN"), ("judge0Url", "AUTHOR_AGENT_JUDGE0_URL"),
+                ("judge0Token", "AUTHOR_AGENT_JUDGE0_TOKEN")) if os.environ.get(env)]}
+
+
+def _file_assistant_config(provider):
+    cfg = config.load()
+    if provider is None:
+        return cfg
+    live = _live_override()
+    if not (cfg["engineLiveModel"] if live is None else live):
+        raise ValueError("Enable live AI in AI settings first.")
+    if provider == "openrouter":
+        cfg.update(apiKey=cfg["openrouterApiKey"], baseUrl="https://openrouter.ai/api/v1",
+                   model=cfg["openrouterModel"] or config.OPENROUTER_DEFAULT_MODEL)
+    elif provider in ("opencode", "opencode-go"):
+        path = "inference/go" if provider == "opencode-go" else "inference"
+        cfg.update(apiKey=cfg["opencodeApiKey"], baseUrl=f"https://opencode.ai/{path}/openai/v1",
+                   model="glm-5.3-flash")
+    elif provider != "custom":
+        raise ValueError("Choose a configured provider in AI settings.")
+    if not cfg["apiKey"]:
+        raise ValueError("Add the provider key in AI settings.")
+    if provider != "custom":
+        # Never forward a different provider's credentials to the custom fallback.
+        cfg["fallbackModel"] = ""
+    cfg["studioFileAssistant"] = True
+    return cfg
+
+
+def _provider_models(cfg):
+    model = None
+    demo = os.environ.get("AUTHOR_AGENT_ENGINE_DEMO") == "1"
+    decision = None
+    provider_models = {}
+    override = _live_override()
+    live = override if override is not None else cfg.get("engineLiveModel") is True
+    if live:
+        try:
+            context_windows = json.loads(os.environ.get("AUTHOR_AGENT_CONTEXT_WINDOWS") or "{}")
+        except ValueError:
+            context_windows = {}
+        if not isinstance(context_windows, dict):
+            context_windows = {}
+        output_limit = max(1, min(
+            int(os.environ.get("AUTHOR_AGENT_ENGINE_MAX_OUTPUT_TOKENS") or 4096),
+            int(cfg.get("maxOutputTokens") or 4096),
+        ))
+        if cfg.get("openrouterApiKey"):
+            router_model = cfg.get("openrouterModel") or config.OPENROUTER_DEFAULT_MODEL
+            provider_models["openrouter"] = SingleRequestOpenAIAdapter(
+                model=router_model,
+                api_key=cfg["openrouterApiKey"],
+                base_url="https://openrouter.ai/api/v1",
+                max_output_tokens=output_limit,
+                openrouter_flash=router_model == config.OPENROUTER_DEFAULT_MODEL,
+                context_window=context_windows.get(router_model),
+            )
+        if cfg.get("opencodeApiKey"):
+            for provider, path in (("opencode", "inference"), ("opencode-go", "inference/go")):
+                provider_models[provider] = SingleRequestOpenAIAdapter(
+                    model="glm-5.3-flash", api_key=str(cfg["opencodeApiKey"]),
+                    base_url=f"https://opencode.ai/{path}/openai/v1",
+                    max_output_tokens=output_limit, opencode=True,
+                    context_window=context_windows.get("glm-5.3-flash"),
+                )
+        if cfg.get("apiKey"):
+            compatible_model = str(cfg.get("model") or config.OPENAI_COMPATIBLE_DEFAULT_MODEL)
+            model = SingleRequestOpenAIAdapter(
+                model=compatible_model,
+                api_key=str(cfg["apiKey"]),
+                base_url=str(cfg.get("baseUrl") or "") or None,
+                max_output_tokens=output_limit,
+                context_window=context_windows.get(compatible_model),
+            )
+            demo = False
+        decision_model = str(os.environ.get("AUTHOR_AGENT_DECISION_MODEL") or "").strip()
+        decision_key = str(os.environ.get("AUTHOR_AGENT_DECISION_API_KEY")
+                           or cfg.get("apiKey") or "").strip()
+        if decision_model and decision_key:
+            from engine.decisions import ModelDecisionAdapter
+            decision = ModelDecisionAdapter(SingleRequestOpenAIAdapter(
+                model=decision_model,
+                api_key=decision_key,
+                base_url=str(os.environ.get("AUTHOR_AGENT_DECISION_BASE_URL")
+                             or cfg.get("baseUrl") or "") or None,
+                max_output_tokens=output_limit,
+                context_window=context_windows.get(decision_model),
+            ))
+    return model, provider_models, decision, demo
+
+
 def engine_service() -> EngineService:
     """Lazy engine service.
 
@@ -227,67 +331,7 @@ def engine_service() -> EngineService:
             return ENGINE_SERVICE
         root = pathlib.Path(os.environ.get("AUTHOR_AGENT_ENGINE_ROOT") or (ROOT / ".author-agent" / "engine"))
         fixture_dir = str(ROOT / "qa" / "engine_contracts" / "fixtures" / "candidates")
-        model = None
-        demo = os.environ.get("AUTHOR_AGENT_ENGINE_DEMO") == "1"
-        decision = None
-        provider_models = {}
-        cfg = config.load()
-        live_override = os.environ.get("AUTHOR_AGENT_ENGINE_LIVE_MODEL")
-        live = live_override == "1" if live_override is not None else (
-            not demo and cfg.get("engineLiveModel") is True
-        )
-        if live:
-            try:
-                context_windows = json.loads(os.environ.get("AUTHOR_AGENT_CONTEXT_WINDOWS") or "{}")
-            except ValueError:
-                context_windows = {}
-            if not isinstance(context_windows, dict):
-                context_windows = {}
-            output_limit = max(1, min(
-                int(os.environ.get("AUTHOR_AGENT_ENGINE_MAX_OUTPUT_TOKENS") or 4096),
-                int(cfg.get("maxOutputTokens") or 4096),
-            ))
-            if cfg.get("openrouterApiKey"):
-                router_model = cfg.get("openrouterModel") or config.OPENROUTER_DEFAULT_MODEL
-                provider_models["openrouter"] = SingleRequestOpenAIAdapter(
-                    model=router_model,
-                    api_key=cfg["openrouterApiKey"],
-                    base_url="https://openrouter.ai/api/v1",
-                    max_output_tokens=output_limit,
-                    openrouter_flash=router_model == config.OPENROUTER_DEFAULT_MODEL,
-                    context_window=context_windows.get(router_model),
-                )
-            if cfg.get("opencodeApiKey"):
-                for provider, path in (("opencode", "inference"), ("opencode-go", "inference/go")):
-                    provider_models[provider] = SingleRequestOpenAIAdapter(
-                        model="glm-5.3-flash", api_key=str(cfg["opencodeApiKey"]),
-                        base_url=f"https://opencode.ai/{path}/openai/v1",
-                        max_output_tokens=output_limit, opencode=True,
-                        context_window=context_windows.get("glm-5.3-flash"),
-                    )
-            if cfg.get("apiKey"):
-                compatible_model = str(cfg.get("model") or config.OPENAI_COMPATIBLE_DEFAULT_MODEL)
-                model = SingleRequestOpenAIAdapter(
-                    model=compatible_model,
-                    api_key=str(cfg["apiKey"]),
-                    base_url=str(cfg.get("baseUrl") or "") or None,
-                    max_output_tokens=output_limit,
-                    context_window=context_windows.get(compatible_model),
-                )
-                demo = False
-            decision_model = str(os.environ.get("AUTHOR_AGENT_DECISION_MODEL") or "").strip()
-            decision_key = str(os.environ.get("AUTHOR_AGENT_DECISION_API_KEY")
-                               or cfg.get("apiKey") or "").strip()
-            if decision_model and decision_key:
-                from engine.decisions import ModelDecisionAdapter
-                decision = ModelDecisionAdapter(SingleRequestOpenAIAdapter(
-                    model=decision_model,
-                    api_key=decision_key,
-                    base_url=str(os.environ.get("AUTHOR_AGENT_DECISION_BASE_URL")
-                                 or cfg.get("baseUrl") or "") or None,
-                    max_output_tokens=output_limit,
-                    context_window=context_windows.get(decision_model),
-                ))
+        model, provider_models, decision, demo = _provider_models(config.load())
         worker = IsolateWorker() if isolate_client.configured() else FakeWorker()
         budget_limits = None
         if os.environ.get("AUTHOR_AGENT_ENGINE_MODEL_ATTEMPT_LIMIT"):
@@ -502,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 })
             if path == "/api/settings":
-                return self.send_json(config.public())
+                return self.send_json(_public_settings())
             if path == "/api/engine/capabilities":
                 return self.send_json(engine_service().capabilities())
             if path == "/api/engine/runs":
@@ -674,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 4 and parts[3] == "mcp":
                     return self.send_json({
                         "tools": mcp_server.TOOLS,
-                        "consent": mcp_consent.state(slug),
+                        "consent": mcp_consent.state(slug, create=query.get("studio") != ["1"]),
                         "protocol": mcp_server.PROTOCOL,
                         "server": "icpc-author-mcp",
                     })
@@ -721,6 +765,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "workspaces" and parts[3] == "files":
                 body = self.read_json()
                 with workspace_lock(parts[2]):
+                    studio.require_snapshot(parts[2], body)
                     return self.send_json(workspace.rename_entry(parts[2], body.get("path"), body.get("newPath")))
             return self.send_error_json("Not found", 404)
         except FileNotFoundError as exc:
@@ -747,6 +792,7 @@ class Handler(BaseHTTPRequestHandler):
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 rel = (query.get("path") or [""])[0]
                 with workspace_lock(parts[2]):
+                    workspace.require_snapshot(parts[2], (query.get("snapshot") or [None])[0])
                     return self.send_json(workspace.delete_entry(parts[2], rel))
             return self.send_error_json("Not found", 404)
         except FileNotFoundError as exc:
@@ -843,6 +889,15 @@ class Handler(BaseHTTPRequestHandler):
                 for key in ("baseUrl", "model", "temperature", "maxToolRounds", "reviewWrites", "contextBudgetTokens", "modelWindowTokens", "maxOutputTokens", "summaryTriggerTokens", "summaryKeepMessages", "inputPricePerMillion", "outputPricePerMillion", "fallbackModel", "fallbackBaseUrl", "fallbackApiKey", "maxRetries", "requestTimeoutSeconds", "judge0Url"):
                     if key in body:
                         update[key] = body[key]
+                if "isolateUrl" in body:
+                    update["isolateUrl"] = str(body["isolateUrl"]).strip()
+                for field in ("judge0Token", "isolateToken"):
+                    if str(body.get(field) or "").strip():
+                        update[field] = str(body[field]).strip()
+                    if body.get("clear" + field[0].upper() + field[1:]) is True:
+                        update[field] = ""
+                if body.get("clearFallbackKey") is True:
+                    update["fallbackApiKey"] = ""
                 if "engineLiveModel" in body:
                     if not isinstance(body["engineLiveModel"], bool):
                         return self.send_error_json("Live model setting must be true or false.", 422)
@@ -869,21 +924,64 @@ class Handler(BaseHTTPRequestHandler):
                     ):
                         return self.send_error_json("Enter an OpenRouter model ID in provider/model form.", 422)
                     update["openrouterModel"] = model or config.OPENROUTER_DEFAULT_MODEL
-                config.save(update)
-                return self.send_json(config.public())
+                with ENGINE_LOCK:
+                    before = config.load()
+                    for endpoint, credential in (("isolateUrl", "isolateToken"), ("judge0Url", "judge0Token"),
+                                                 ("fallbackBaseUrl", "fallbackApiKey")):
+                        if endpoint in update and update[endpoint] != before.get(endpoint):
+                            if before.get(credential) and (credential not in update or credential in _public_settings()["managedProviderFields"]):
+                                return self.send_error_json("Replace or clear the saved credential before changing this endpoint.", 422)
+                    fields = ("apiKey", "model", "baseUrl", "opencodeApiKey", "openrouterApiKey",
+                              "openrouterModel", "engineLiveModel", "maxOutputTokens")
+                    changed = any(key in update and update[key] != before.get(key) for key in fields)
+                    if changed and ENGINE_SERVICE is not None:
+                        candidate = {**before, **update}
+                        for key in _public_settings()["managedProviderFields"]:
+                            candidate[key] = before[key]
+                        try:
+                            model, providers, decision, demo = _provider_models(candidate)
+                        except Exception:
+                            return self.send_error_json("Could not load the provider. Check its URL, model and key.", 422)
+                    config.save(update)
+                    if "isolateUrl" in update and ENGINE_SERVICE is not None:
+                        ENGINE_SERVICE.base_worker = IsolateWorker() if isolate_client.configured() else FakeWorker()
+                    if changed and ENGINE_SERVICE is not None:
+                        # Keep existing runtimes and their conversation-bound adapters intact.
+                        ENGINE_SERVICE.model_factory = model
+                        ENGINE_SERVICE.provider_models = providers
+                        ENGINE_SERVICE.decision_adapter = decision
+                        ENGINE_SERVICE.demo = demo
+                return self.send_json(_public_settings())
             if path == "/api/workspaces":
                 body = self.read_json()
+                manual = body.get("manual") is True
                 result = workspace.create(
-                    body.get("name", ""), body.get("idea", ""),
+                    validate_title(body.get("name")) if manual else body.get("name", ""), body.get("idea", ""),
                     {k: body.get(k) for k in ("author", "shortName", "timeLimit", "memoryMb", "source", "license", "rightsOwner", "color")},
+                    manual=manual,
                 )
                 return self.send_json(result, 201)
             if path.startswith("/api/workspaces/"):
                 parts = [p for p in path.split("/") if p]
                 slug = workspace.safe_slug(parts[2])
+                if len(parts) == 4 and parts[3] == "title":
+                    body = self.read_json()
+                    with workspace_lock(slug):
+                        workspace.require_snapshot(slug, body["expectedSnapshot"])
+                        with workspace.use_problem_title(slug, validate_title(body["name"]), None):
+                            return self.send_json(workspace.summary(slug))
+                if len(parts) == 4 and parts[3] == "generate":
+                    body = self.read_json()
+
+                    def generate(emit, cancelled):
+                        snapshot = workspace.require_snapshot(slug, body["expectedSnapshot"])
+                        return verify.generate_inputs(slug, body["path"], body["seed"], body["count"], snapshot, cancelled)
+
+                    return self.send_json(start_job("Generate tests", slug, generate, studio_request=body))
                 if len(parts) == 4 and parts[3] == "files":
                     body = self.read_json()
                     with workspace_lock(slug):
+                        studio.require_snapshot(slug, body)
                         if str(body.get("kind") or "file") == "dir":
                             return self.send_json(workspace.create_folder(slug, str(body.get("path") or "")))
                         return self.send_json(workspace.create_file(slug, str(body.get("path") or "")))
@@ -891,6 +989,8 @@ class Handler(BaseHTTPRequestHandler):
                     body = self.read_json()
                     rel = body.get("path", "")
                     with workspace_lock(slug):
+                        if "expectedSnapshot" in body:
+                            workspace.require_snapshot(slug, body["expectedSnapshot"])
                         if "expectedHash" in body and body["expectedHash"] != studio.file_hash(slug, rel):
                             return self.send_error_json("This file changed on disk. Your draft has been kept.", 409)
                         origin = body.get("artifactOrigin")
@@ -912,6 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
                                     return self.send_error_json("The conversation artifact changed. Your draft was kept.", 409)
                                 result = workspace.write_text(slug, rel, body.get("content", ""), source="artifact copy",
                                                               artifact_origin={key: origin[key] for key in ("runId", "artifactId", "revision")})
+                        if "expectedSnapshot" in body:
+                            result["snapshot"] = workspace.snapshot_hash(slug)
                         return self.send_json({**result, "hash": studio.file_hash(slug, rel)})
                 if len(parts) == 4 and parts[3] == "review":
                     body = self.optional_json()
@@ -928,15 +1030,21 @@ class Handler(BaseHTTPRequestHandler):
                     body = self.read_json()
                     return self.send_json(mcp_probe(slug, str(body.get("tool") or ""), body.get("arguments") or {}))
                 if len(parts) == 6 and parts[3] == "changes" and parts[5] == "revert":
-                    return self.send_json(workspace.revert(slug, parts[4]))
+                    body = self.optional_json()
+                    with workspace_lock(slug):
+                        studio.require_snapshot(slug, body)
+                        result = workspace.revert(slug, parts[4])
+                        return self.send_json({**result, "snapshot": workspace.snapshot_hash(slug)})
                 if len(parts) == 6 and parts[3] == "changes" and parts[5] == "apply-hunks":
                     body = self.read_json()
                     with workspace_lock(slug):
+                        studio.require_snapshot(slug, body)
                         return self.send_json(workspace.apply_hunks(slug, parts[4], body.get("selected")))
                 if len(parts) == 4 and parts[3] == "chats":
                     return self.send_json(workspace.create_chat(slug), 201)
                 if len(parts) == 4 and parts[3] == "chat":
                     body = self.read_json()
+                    assistant_cfg = _file_assistant_config(body.get("provider"))
                     message = str(body.get("message") or "").strip()
                     if not message:
                         raise ValueError("Write a message first")
@@ -955,7 +1063,7 @@ class Handler(BaseHTTPRequestHandler):
                     def run_chat(emit, cancelled):
                         return graph_agent.run_turn(
                             slug, chat_id, message, emit, cancelled,
-                            mode=mode, selected_context=selected_context,
+                            mode=mode, selected_context=selected_context, cfg=assistant_cfg,
                         )
 
                     return self.send_json(start_job("Agent turn", slug, run_chat, chat_id=chat_id, owns_chat=True))
@@ -964,13 +1072,22 @@ class Handler(BaseHTTPRequestHandler):
                     with CHAT_LOCK:
                         if slug in ACTIVE_CHATS:
                             raise ValueError("A chat turn is already running")
-                    return self.send_json(graph_agent.restore_history(slug, chat_id, checkpoint))
+                    return self.send_json(graph_agent.restore_history(
+                        slug, chat_id, checkpoint, copy=self.optional_json().get("copy") is True))
+                if len(parts) == 4 and parts[3] == "snapshots":
+                    body = self.read_json()
+                    with workspace_lock(slug):
+                        studio.require_snapshot(slug, body)
+                        workspace.get_chat(slug, body["chatId"])
+                        return self.send_json(workspace.snapshot_turn(slug, body["chatId"]))
                 if len(parts) == 5 and parts[3] == "snapshots" and parts[4] == "restore":
                     body = self.read_json()
                     with workspace_lock(slug):
+                        studio.require_snapshot(slug, body)
                         return self.send_json(workspace.restore_snapshot(slug, str(body.get("chatId") or ""), str(body.get("snapshotId") or "")))
                 if len(parts) == 6 and parts[3] == "chats" and parts[5] == "resume":
                     body = self.read_json()
+                    assistant_cfg = _file_assistant_config(body.get("provider"))
                     chat_id = parts[4]
                     decisions = body.get("decisions")
                     clarification = body.get("clarification")
@@ -985,7 +1102,7 @@ class Handler(BaseHTTPRequestHandler):
                         ACTIVE_CHATS.add(slug)
 
                     def run_resume(emit, cancelled):
-                        return graph_agent.resume_turn(slug, chat_id, decisions, emit, cancelled, clarification=clarification)
+                        return graph_agent.resume_turn(slug, chat_id, decisions, emit, cancelled, clarification=clarification, cfg=assistant_cfg)
 
                     return self.send_json(start_job("Resume approval", slug, run_resume, chat_id=chat_id, owns_chat=True))
                 if len(parts) == 5 and parts[3] == "chat" and parts[4] == "reset":
@@ -1027,6 +1144,8 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("asJob") is True:
                         def run_code(emit, cancelled):
                             snapshot = studio.require_snapshot(slug, body)
+                            if body.get("allSamples") is True:
+                                return verify.run_samples(slug, rel, body, snapshot, cancelled)
                             return verify.run_case(slug, rel, body, snapshot)
                         return self.send_json(start_job("Run code", slug, run_code, studio_request=body))
                     return self.send_json(verify.run_source(slug, rel, stdin))
@@ -1061,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json("Unknown route", 404)
         except FileNotFoundError as exc:
             return self.send_error_json(str(exc), 404)
-        except studio.EditConflict as exc:
+        except (studio.EditConflict, workspace.SnapshotConflict) as exc:
             return self.send_error_json(str(exc), 409)
         except (PolicyDenied, IdempotencyConflict, LedgerError) as exc:
             payload, status = engine_error(exc)

@@ -1,5 +1,6 @@
 .git
 .gitignore
+HANDOFF.md
 .author-agent
 workspaces
 oc.txt

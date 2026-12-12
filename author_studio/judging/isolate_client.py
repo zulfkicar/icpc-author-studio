@@ -2,26 +2,26 @@
 from __future__ import annotations
 
 import json
-import os
 import urllib.error
 import urllib.request
 
+from author_studio import config
 from author_studio.packages import workspace
 
 
 def configured() -> bool:
-    return bool(os.environ.get("AUTHOR_AGENT_ISOLATE_URL"))
+    return bool(config.load().get("isolateUrl"))
 
 
 def _base() -> str:
-    url = (os.environ.get("AUTHOR_AGENT_ISOLATE_URL") or "").rstrip("/")
+    url = (config.load().get("isolateUrl") or "").rstrip("/")
     if not url:
-        raise RuntimeError("Isolate is not configured; set AUTHOR_AGENT_ISOLATE_URL")
+        raise RuntimeError("Configure Isolate in Workspace tools → Preferences.")
     return url
 
 
 def _headers() -> dict:
-    token = os.environ.get("AUTHOR_AGENT_ISOLATE_TOKEN") or ""
+    token = config.load().get("isolateToken") or ""
     return {"X-Isolate-Token": token} if token else {}
 
 

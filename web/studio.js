@@ -34,9 +34,9 @@
   function coerce(value, low, high, initial) {
     return Number.isFinite(Number(value)) && value !== null ? Math.min(high, Math.max(low, Number(value))) : initial;
   }
-  async function api(path, payload) {
-    const response = await fetch(path, payload === undefined ? {} : {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+  async function api(path, payload, method = payload === undefined ? "GET" : "POST") {
+    const response = await fetch(path, payload === undefined ? {method} : {
+      method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     });
     const data = await response.json();
     if (!response.ok) {
@@ -47,12 +47,15 @@
     return data;
   }
   function showNotice(message, retry) {
+    const notices = "notices:" + state.slug;
+    local.write(notices, [{ at: new Date().toLocaleTimeString(), message: String(message).slice(0, 400) },
+      ...local.read(notices, [])].slice(0, 20));
     const box = $("studio-alert");
     box.replaceChildren(node("span", message));
     if (retry) box.append(button("Retry", task(retry)));
     box.hidden = false;
     clearTimeout(alertTimer);
-    if (!retry) alertTimer = setTimeout(() => { box.hidden = true; }, 6500);
+    if (!retry) alertTimer = setTimeout(() => { box.hidden = true; }, 3200);
   }
   function task(fn) {
     return (...args) => Promise.resolve(fn(...args)).catch(error => showNotice(error.message));
@@ -69,7 +72,7 @@
   const fileKey = path => "file:" + state.slug + ":" + path;
   const artifactKey = id => "artifact:" + state.runId + ":" + id;
   const related = record => record.slug === state.slug || Boolean(record.runId && record.runId === state.runId);
-  const placeKey = () => "place:" + (state.runId || "manual") + ":";
+  const placeKey = () => "place:" + (state.runId || "manual:" + state.slug) + ":";
   const fileDraftPrefix = (slug, path = "") => "draft:" + encodeURIComponent(slug) + ":" + path;
   const fileDraftKey = record => fileDraftPrefix(record.slug, encodeURIComponent(record.path) + ":") + local.tab;
 
@@ -127,6 +130,7 @@
   }
 
   function setLayout(layout, preserveIntent = false) {
+    if (layout !== state.layout && !$("studio-alert").querySelector("button")) $("studio-alert").hidden = true;
     if (!preserveIntent) layoutVersion++;
     state.layout = layout;
     const effective = narrow.matches && layout === "together" ? "editor" : layout;
@@ -206,7 +210,7 @@
         ariaLabel: "Workspace code editor", padding: { top: 10 }, tabSize: 4
       });
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => $("studio-save").click());
-      editor.onDidChangeCursorPosition(schedulePlace);
+      editor.onDidChangeCursorPosition(() => { schedulePlace(); paintCursor(); });
       editor.onDidScrollChange(schedulePlace);
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => openOutput("run"));
       theme(main.dataset.theme || "light");
@@ -241,10 +245,17 @@
     });
     for (const link of rendered.querySelectorAll("a")) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
   }
+  function paintCursor() {
+    const record = active(), position = editor?.getPosition();
+    $("studio-cursor").textContent = record && position && !record.binary
+      ? "Ln " + position.lineNumber + ", Col " + position.column : "";
+  }
   function paintMeta() {
     const record = active();
     $("studio-file-actions").hidden = !record;
     if (!record) return;
+    paintCursor();
+    $("statement-sections").hidden = record.readonly || !record.path.endsWith(".tex") || !sectionValues(record.text);
     $("studio-file-path").textContent = record.path;
     $("studio-file-state").textContent = record.readonly
       ? [record.validity || "Artifact", record.revision?.slice(0, 12)].filter(Boolean).join(" · ")
@@ -263,6 +274,57 @@
       tab.setAttribute("aria-label", tab.querySelector(".studio-tab-label").textContent + (dirty(item) ? ", unsaved draft" : ""));
     }
   }
+  function sectionValues(text) {
+    const fields = { task: "ProblemDescription", input: "Input", output: "Output", bounds: "Constraints", notes: "Notes" };
+    const values = {};
+    for (const [id, name] of Object.entries(fields)) {
+      const start = "\\begin{" + name + "}", end = "\\end{" + name + "}";
+      const left = text.indexOf(start), right = text.indexOf(end);
+      if (left < 0 || right < left || left !== text.lastIndexOf(start) || right !== text.lastIndexOf(end)) return null;
+      let content = text.slice(left + start.length, right).trim();
+      if (id === "bounds") {
+        const list = content.match(/^\\begin\{itemize\}\s*([\s\S]*?)\s*\\end\{itemize\}$/);
+        if (!list || !list[1].split(/\r?\n/).every(line => /^\s*\\item\s+/.test(line))) return null;
+        content = list[1].replace(/^[ \t]*\\item[ \t]+/gm, "");
+      }
+      values[id] = { content, start: left + start.length, end: right };
+    }
+    return values;
+  }
+  $("statement-sections").onclick = () => {
+    const record = active(), original = record.text;
+    const values = sectionValues(original);
+    const placeholders = ["Describe the task here.", "Describe the input format here.", "Describe the output format here.",
+      "Replace with the real constraints.", "Replace with notes, if any."];
+    for (const [id, field] of Object.entries(values)) {
+      $("section-" + id).value = placeholders.includes(field.content) ? "" : field.content;
+    }
+    const form = $("section-form");
+    form.querySelector("p").textContent = "";
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (record !== active() || record.text !== original) {
+        form.querySelector("p").textContent = "The statement changed. Review the draft before applying sections.";
+        return;
+      }
+      let text = original;
+      for (const [id, field] of Object.entries(values).sort((a, b) => b[1].start - a[1].start)) {
+        let value = $("section-" + id).value.trim();
+        if (!value && id !== "notes") { $("section-" + id).focus(); return; }
+        if (value === field.content) continue;
+        if (id === "bounds") value = "\\begin{itemize}\n" + value.split(/\r?\n/).filter(line => line.trim())
+          .map(line => "\\item " + line.trim()).join("\n") + "\n\\end{itemize}";
+        text = text.slice(0, field.start) + "\n" + value + "\n" + text.slice(field.end);
+      }
+      if (record.model) record.model.pushEditOperations([], [{ range: record.model.getFullModelRange(), text }], () => null);
+      else { edited(record, text); fallback.value = text; }
+      $("section-dialog").close();
+      paintMeta();
+      $("studio-save").focus();
+    };
+    $("section-dialog").showModal();
+    $("section-task").focus();
+  };
   function paintEditor() {
     const record = active();
     const pdf = Boolean(record?.pdf);
@@ -279,7 +341,7 @@
     else if ($("studio-pdf-image").hasAttribute("src")) $("studio-pdf-image").removeAttribute("src");
     if (editor) {
       editor.setModel(record && !pdf ? ensureModel(record) : null);
-      editor.updateOptions({ readOnly: !record || record.readonly, wordWrap: isMarkdown(record) ? "on" : "off" });
+      editor.updateOptions({ readOnly: !record || record.readonly, wordWrap: isMarkdown(record) || record?.path.endsWith(".tex") ? "on" : "off" });
       if (record?.viewState) editor.restoreViewState(record.viewState);
       requestAnimationFrame(() => editor.layout());
     } else if (record && !pdf) {
@@ -377,7 +439,7 @@
     }
     if (focus) ($("studio-tabs").querySelector('[aria-selected="true"]') || openFileTrigger()).focus();
     if (key) $("studio-tabs").querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (link && state.runId) setFileAddress(active());
+    if (link && (state.runId || state.slug)) setFileAddress(active());
     schedulePlace();
   }
   function fileRows() {
@@ -412,7 +474,22 @@
       groups.get(row.group).push(row);
     }
     tree.replaceChildren();
-    for (const [label, rows] of groups) {
+    const order = ["Statement", "Solutions", "Validators", "Generators", "Sample cases", "Secret cases"];
+    for (const label of new Set([...order, ...groups.keys()])) {
+      const rows = groups.get(label) || [];
+      if (!state.runId && state.slug && label === "Solutions") {
+        for (const [folder, name, role] of [
+          ["submissions/accepted/", "Reference solution", "submissions/accepted/reference"],
+          ["submissions/wrong_answer/", "Wrong solution", "submissions/wrong_answer/wrong"],
+          ["input_validators/", "Input validator", "input_validators/validate"],
+          ["generators/", "Test generator", "generators/generate"],
+        ]) {
+          if (!state.files.some(file => file.type === "file" && file.path.startsWith(folder) && runnable(file.path))) {
+            tree.append(button("+ " + name, () => fileDraft(null, role), "quick-add"));
+          }
+        }
+      }
+      if (!rows.length) continue;
       const group = node("details", undefined, "studio-tree-group");
       group.open = local.read(scope + label, true);
       group.append(node("summary", label + " · " + rows.length));
@@ -549,16 +626,79 @@
     return $("studio-files");
   }
 
-  function openProblems() {
+  let manualProblems = [];
+
+  async function recentProblems() {
+    const data = await api("/api/state");
+    manualProblems = (data.workspaces || []).sort((a, b) => (b.created || "").localeCompare(a.created || ""));
+    const recent = $("studio-recent");
+    recent.replaceChildren();
+    if (manualProblems.length) recent.append(node("label", "Saved problems"));
+    for (const item of manualProblems.slice(0, 12)) {
+      const entry = button(item.name || item.slug, task(() => openManual(item.slug)));
+      entry.title = item.slug;
+      entry.setAttribute("aria-current", String(item.slug === state.slug));
+      recent.append(entry);
+    }
+  }
+  function startScreen(show) {
+    $("workspace-start").hidden = !show;
+    document.body.toggleAttribute("data-start", show);
+    $("studio-skip").textContent = show ? "Skip to problem name" : "Skip to conversation";
+    if (show) $("manual-name").focus();
+    else requestAnimationFrame(() => editor?.layout());
+  }
+  function showManualHeader() {
+    const manual = Boolean(!state.runId && state.slug && state.info && $("workspace-start").hidden);
+    document.body.toggleAttribute("data-manual", manual);
+    $("manual-title").hidden = $("manual-rename").hidden = !manual;
+    $("manual-title").textContent = manual ? state.info.meta.name || state.slug : "";
+    $("chat-workspace").hidden = !state.slug || !state.info;
+    $("chat-link-label").hidden = !manual;
+    $("chat-link").dataset.slug = manual ? state.slug : "";
+  }
+  function newProblem() {
+    rememberPlace();
+    $("manual-back").hidden = !(state.slug || state.runId || composer.value);
+    startScreen(true);
+    showManualHeader();
+    $("manual-name").select();
+  }
+  async function openManual(slug, fromAddress = false) {
+    rememberPlace();
+    if (!window.dispatchEvent(new CustomEvent("studio-open-manual", { cancelable: true, detail:slug }))) {
+      showNotice("Wait for the current message before switching problems.");
+      return;
+    }
+    local.write("manual-package", slug);
+    if (!fromAddress) navigation.go({workspace:slug});
+    $("chat-link").checked = true;
+    state.runId = "";
+    state.title = state.view = null;
+    state.artifacts = [];
+    closedTabs = [];
+    $("studio-sample-label").hidden = $("studio-link-recent").hidden = true;
+    startScreen(false);
+    setLayout("editor");
+    await restorePackage("", false);
+    if (state.slug === slug && state.layout === "chat") setLayout("editor");
+    await recentProblems();
+  }
+  async function openProblems() {
+    await recentProblems();
     navigation.open("problems", () => {
       const statuses = new Map([...$("collab-run-select").options].map(item => [item.value, item.text.split(" · ")[0]]));
       const recent = [...runs].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
-      return recent.map(run => ({
+      return manualProblems.map(item => ({
+        title: item.name || item.slug, detail: "Workspace · " + item.slug,
+        run: task(() => openManual(item.slug)),
+      })).concat(recent.map(run => ({
         title: run.title || run.idea || "Untitled problem",
         keywords: run.idea,
         detail: [statuses.get(run.runId), run.updatedAt && new Date(run.updatedAt).toLocaleDateString()].filter(Boolean).join(" · "),
-        run: () => window.dispatchEvent(new CustomEvent("studio-select-problem", { detail: run.runId })),
-      })).concat({ title: "New problem", detail: "Start from an idea", run: () => $("collab-new").click() });
+        run: () => { startScreen(false); window.dispatchEvent(new CustomEvent("studio-select-problem", { detail: run.runId })); },
+      })), { title: "New problem", detail: "Create a workspace", run: newProblem },
+        { title: "New AI conversation", run: () => $("collab-new").click() });
     });
   }
 
@@ -575,12 +715,12 @@
 
   async function fileAddress(record) {
     const problem = state.runId;
-    if (!problem) return {};
+    if (!problem && !state.slug) return {};
     if (record?.artifactId) return { problem, artifact: record.artifactId };
     if (record?.slug && !record.temporary && state.files.some(file => file.path === record.path && file.type === "file")) {
-      return { problem, file: await navigation.fileToken(record.slug, record.path) };
+      return { problem, workspace:state.slug, file: await navigation.fileToken(record.slug, record.path) };
     }
-    return { problem };
+    return { problem, workspace:state.slug };
   }
   async function setFileAddress(record) {
     const runId = state.runId;
@@ -590,7 +730,7 @@
   }
   async function applyAddress() {
     const target = navigation.target();
-    if (!target.problem || target.problem !== state.runId || state.linkState !== "ready") return;
+    if ((!target.problem && target.workspace !== state.slug) || target.problem !== state.runId || state.linkState !== "ready") return;
     const initial = location.href;
     if (target.artifact) {
       if (state.artifacts.some(item => item.id === target.artifact)) {
@@ -615,13 +755,13 @@
       }
     } else if (!target.file) return;
     if (initial === location.href) {
-      history.replaceState(null, "", navigation.address({ problem: target.problem }));
+      history.replaceState(null, "", navigation.address({ problem: target.problem, workspace:target.workspace }));
       showNotice("That file is unavailable. The problem is still open.");
     }
   }
   async function copyFileLink() {
     const destination = await fileAddress(active());
-    if (!destination.problem) { showNotice("Start a conversation to copy a problem link."); return; }
+    if (!destination.problem && !destination.workspace) { showNotice("Open a saved problem to copy a link."); return; }
     const url = new URL(navigation.address(destination), location.href).href;
     try {
       await navigator.clipboard.writeText(url);
@@ -653,12 +793,177 @@
         (data.comparison.matches ? " It matched the expected output." : " It differed from the expected output.") : ""));
   }
 
+  async function openAISettings() {
+    const dialog = $("ai-settings"), form = $("ai-form"), fields = $("ai-fields");
+    const provider = $("ai-provider"), key = $("ai-key"), model = $("ai-model"), url = $("ai-url");
+    const live = $("ai-live"), error = $("ai-error"), saveButton = $("ai-save"), cancel = $("ai-cancel");
+    if (dialog.open) return;
+    fields.disabled = saveButton.disabled = true;
+    form.reset();
+    error.textContent = "";
+    cancel.onclick = () => dialog.close();
+    const cleanup = () => {
+      // A queued close event can arrive after the same dialog has reopened.
+      if (dialog.open) return;
+      key.value = "";
+      provider.onchange = form.onsubmit = null;
+    };
+    dialog.onclose = cleanup;
+    dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+    dialog.showModal();
+    let settings;
+    try { settings = await api("/api/settings"); }
+    catch {
+      if (dialog.onclose === cleanup && dialog.open) error.textContent = "Could not load settings. Close and reopen to retry.";
+      return;
+    }
+    if (dialog.onclose !== cleanup || !dialog.open) return;
+    const managed = settings.managedProviderFields || [];
+    const preferred = local.legacy("authorAgent.provider");
+    provider.value = preferred || (settings.hasOpenRouterKey ? "openrouter" :
+      settings.hasKey ? "custom" : settings.hasOpenCodeKey ? "opencode" : "openrouter");
+    if (!provider.value) provider.value = "openrouter";
+    live.checked = settings.liveOverride ?? settings.engineLiveModel;
+    live.disabled = settings.liveOverride != null;
+    $("ai-override").hidden = !live.disabled;
+    $("ai-override").textContent = live.disabled ? "Live AI is locked " + (live.checked ? "on" : "off") + " by the server launch settings." : "";
+    url.value = settings.baseUrl || "";
+    let keyField, hasKey;
+    const drafts = new Map();
+    provider.onchange = () => {
+      if (keyField) drafts.set(keyField, { key: key.value, model: model.value });
+      const custom = provider.value === "custom", router = provider.value === "openrouter";
+      keyField = custom ? "apiKey" : router ? "openrouterApiKey" : "opencodeApiKey";
+      hasKey = custom ? settings.hasKey : router ? settings.hasOpenRouterKey : settings.hasOpenCodeKey;
+      const draft = drafts.get(keyField);
+      key.value = draft?.key || "";
+      key.disabled = managed.includes(keyField);
+      key.placeholder = key.disabled ? "Managed by server" : hasKey ? "Leave blank to keep the current key" : "Enter API key";
+      $("ai-key-state").textContent = hasKey ? "· configured" : "";
+      model.value = draft?.model ?? (custom ? settings.model : router ? settings.openrouterModel : "glm-5.3-flash");
+      model.disabled = (!custom && !router) || (custom && managed.includes("model"));
+      $("ai-endpoint").hidden = !custom;
+      url.disabled = !custom || managed.includes("baseUrl");
+      error.textContent = "";
+    };
+    provider.onchange();
+    fields.disabled = saveButton.disabled = false;
+    provider.focus();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (saveButton.disabled) return;
+      const secret = key.value.trim(), id = provider.value;
+      if (live.checked && !secret && !hasKey) { error.textContent = "Enter an API key to enable live AI."; key.focus(); return; }
+      if (/\s/.test(secret)) { error.textContent = "Enter a single API key without spaces."; key.focus(); return; }
+      const update = {};
+      if (!live.disabled) update.engineLiveModel = live.checked;
+      if (secret && !key.disabled) update[keyField] = secret;
+      if (id === "openrouter") update.openrouterModel = model.value.trim();
+      if (id === "custom") {
+        if (!model.value.trim()) { error.textContent = "Enter a model ID."; return; }
+        if (!url.disabled && url.value.trim() !== settings.baseUrl && hasKey && !secret) {
+          error.textContent = key.disabled ? "The server manages this key. Keep the configured URL." : "Enter the key again to use a different endpoint.";
+          return;
+        }
+        if (!url.disabled) update.baseUrl = url.value.trim();
+        if (!model.disabled) update.model = model.value.trim();
+      }
+      fields.disabled = cancel.disabled = saveButton.disabled = true;
+      error.textContent = "";
+      try {
+        await api("/api/settings", update);
+        local.rememberLegacy("authorAgent.provider", id);
+        window.dispatchEvent(new Event("studio-provider-saved"));
+        dialog.close();
+        showNotice(live.checked ? "AI settings saved for new chats. No message sent." : "Settings saved. Live AI is off for new chats.");
+      } catch (failure) {
+        error.textContent = failure.status === 422 ? failure.message : "Could not save settings. Check the server and try again.";
+      } finally { fields.disabled = cancel.disabled = saveButton.disabled = false; }
+    };
+  }
+  for (const trigger of document.querySelectorAll("[data-ai-settings]")) trigger.onclick = openAISettings;
+  function hasDraft(path) {
+    const affected = file => !path || file === path || file?.startsWith(path + "/");
+    return [...models.values()].some(r => r.slug === state.slug && affected(r.path) && (dirty(r) || r.saving)) ||
+      local.entries(fileDraftPrefix(state.slug)).some(([, draft]) => affected(draft.path));
+  }
+  async function syncFiles(slug, moved) {
+    const info = await loadPackage(slug);
+    if (!info) return;
+    const saved = new Set(info.tree.filter(f => f.type === "file").map(f => f.path));
+    captureEditor();
+    for (const [key, r] of [...models]) {
+      if (r.slug !== slug || r.temporary || dirty(r) || r.saving || slug !== state.slug) continue;
+      if (moved && (r.path === moved.path || r.path.startsWith(moved.path + "/"))) {
+        models.delete(key);
+        r.path = moved.newPath + r.path.slice(moved.path.length);
+        models.set(fileKey(r.path), r);
+        if (state.selected === key) state.selected = fileKey(r.path);
+        r.model?.dispose();
+        r.model = null;
+      }
+      if (!saved.has(r.path)) {
+        if (state.selected === key) state.selected = "";
+        models.delete(key); r.model?.dispose();
+      } else if (!r.binary) {
+        const file = await api(packageApi("/file?path=" + encodeURIComponent(r.path), slug));
+        if (slug !== state.slug || dirty(r) || r.saving || r.hash === file.hash) continue;
+        r.hash = file.hash;
+        r.saved = r.text = file.content;
+        r.diagnostics = null;
+        r.model?.setValue(file.content);
+      }
+    }
+    if (slug !== state.slug) return;
+    closedTabs = closedTabs.filter(t => t.id || saved.has(t.path));
+    if (!state.selected) state.selected = openTabs()[0]?.[0] || "";
+    paintTree(); paintTabs(); paintEditor(); rememberPlace();
+    if (!$("studio-output").hidden && !state.job) openOutput(currentOutput, false, false);
+  }
+  const tools = window.setupWorkspaceTools({
+    state, api, packageApi, active, local, node, button, hasDraft, syncFiles, openAISettings, showNotice,
+    openFile: path => { closeOutput(); return openFile(path, { pinned:true }); },
+    openOutput, newFile: () => fileDraft(), discuss: stageDiscussion, openProblems
+  });
+  $("studio-tools").onclick = $("studio-tools-small").onclick = () => tools();
+  $("studio-manage").onclick = () => tools("files");
+  $("chat-files").onclick = () => tools("chats");
+  $("chat-attach").onclick = () => {
+    const dlg = $("attach-files"), list = $("attach-choices"), message = $("attach-message");
+    const slug = state.slug, runId = state.runId;
+    list.replaceChildren();
+    message.textContent = "";
+    for (const f of state.files) {
+      if (!f.text || privateInput(f.path) || /\.ans$/i.test(f.path)) continue;
+      const choice = Object.assign(node("input"), {type:"checkbox", value:f.path});
+      const label = node("label",f.path);
+      label.prepend(choice); list.append(label);
+    }
+    $("attach-cancel").onclick = () => dlg.close();
+    $("attach-apply").onclick = async event => {
+      const selected = [...list.querySelectorAll(":checked")].map(c => c.value);
+      if (!selected.length || selected.length > 8) { message.textContent = "Choose between 1 and 8 text files."; return; }
+      const submit = event.currentTarget;
+      submit.disabled = true;
+      try {
+        const texts = await Promise.all(selected.map(async path => {
+          const file = await api(packageApi("/file?path=" + encodeURIComponent(path),slug));
+          return path + "\n" + file.content.slice(0,4000) + (file.content.length > 4000 ? "\n[Excerpt truncated]" : "");
+        }));
+        if (dlg.open && runId === state.runId && slug === state.slug) { dlg.close(); stageDiscussion(texts.join("\n\n")); }
+      } catch (ex) { message.textContent = ex.message; }
+      finally { submit.disabled = false; }
+    };
+    dlg.showModal();
+  };
+  window.addEventListener("studio-history", () => tools("history"));
   function openCommands() {
     navigation.open("commands", () => [
       { title: "Open problem", shortcut: "Alt+P", run: openProblems },
       { title: "Open file", shortcut: "Alt+O", run: openFileSearch },
-      { title: "Rename problem", shortcut: "F2", run: () => $("studio-name-problem").click() },
-      { title: "New problem", run: () => $("collab-new").click() },
+      { title: "Rename problem", shortcut: "F2", run: () => ($("manual-rename").hidden ? $("studio-name-problem") : $("manual-rename")).click() },
+      { title: "New problem", run: newProblem },
+      { title: "Tests", keywords: "generate sample secret input", run: () => openOutput("tests") },
       { title: "Open Canal Bookings sample", detail: "Scripted chat and a separate judge package", run: task(() => openSample()) },
       { title: "Start a fresh sample", run: task(() => openSample(true)) },
       { title: "Run saved source", shortcut: "Alt+R", detail: "Choose a source and input before running", run: () => openOutput("run") },
@@ -672,14 +977,23 @@
       { title: "Discuss last result", keywords: "chat", run: discussLastResult },
       { title: "Copy local link", keywords: "file problem address", run: task(copyFileLink) },
       { title: "Package setup", run: task(() => packageDialog()) },
-      { title: "Provider settings", run: () => { location.href = "/workbench#provider-settings"; } },
-      { title: "Show proof", run: () => currentProof() ? $("studio-proof").click() : showNotice("Ask the agent to develop a proof or editorial first.") },
-      { title: "Show activity", run: () => $("studio-ledger").click() },
+      { title: "AI settings", keywords: "configure provider settings model API key", run: openAISettings },
+      { title: "Workspace tools", keywords: "overview notices notifications", run: () => tools() },
+      { title: "Manage files and folders", keywords: "move rename delete reload create folder", run: () => tools("files") },
+      { title: "Changes", keywords: "diff revert hunks review", run: () => tools("changes") },
+      { title: "File assistant", keywords: "saved chats plan context author debug", run: () => tools("chats") },
+      { title: "Workspace history", keywords: "snapshots restore checkpoints", run: () => tools("history") },
+      { title: "MCP access", keywords: "consent roots tools", run: () => tools("mcp") },
+      { title: "Preferences", keywords: "Isolate Judge0 runners tokens fallback limits", run: () => tools("preferences") },
+      { title: "Quick guide", keywords: "shortcuts help tour", run: () => tools("guide") },
+      { title: "Show proof", run: task(openProof) },
+      { title: "Show activity", run: () => state.runId ? $("studio-ledger").click() : tools() },
       ...(closedTabs.length ? [{ title: "Reopen closed tab", shortcut: "Alt+Shift+O", run: reopenTab }] : []),
     ]);
   }
   let openingSample = false;
   async function openSample(fresh = false) {
+    startScreen(false);
     if (openingSample) return;
     const originalRun = state.runId;
     const key = (!fresh && local.read("sample-request")) || crypto.randomUUID();
@@ -700,19 +1014,21 @@
     if (slug !== state.slug) return;
     const previous = state.files.map(file => file.path).join("\n");
     state.info = info;
+    showManualHeader();
     state.files = info.tree || [];
     $("studio-package-label").textContent = (state.link?.syncTitle === false ? "Package · " : "") + (info.meta.name || slug);
-    $("studio-new-file").hidden = false;
+    $("studio-new-file").hidden = $("studio-manage").hidden = false;
+    $("studio-proof").disabled = !currentProof() && !state.files.some(f=>f.type==="file" && navigation.category(f.path)==="Proof and editorial");
     if (previous !== state.files.map(file => file.path).join("\n")) paintTree();
     if (active()?.pdf) paintPdf(active());
     return info;
   }
-  async function refreshPackageTitle(slug) {
+  async function refreshPackageTitle(slug, info = null, answers = false) {
     const titlePaths = new Set(["problem.yaml", "domjudge-problem.ini", "problem_statement/problem.en.tex", "statement/problem.en.tex"]);
-    const info = await loadPackage(slug);
+    info ??= await loadPackage(slug);
     if (!info || slug !== state.slug) return;
     if (outputOwner === slug) markFreshness();
-    await Promise.all([...models.values()].filter(record => record.slug === slug && titlePaths.has(record.path)
+    await Promise.all([...models.values()].filter(record => record.slug === slug && (answers ? record.path.endsWith(".ans") : titlePaths.has(record.path))
       && info.tree.some(file => file.path === record.path) && !dirty(record) && !record.saving).map(async record => {
       const file = await api(packageApi("/file?path=" + encodeURIComponent(record.path), slug));
       if (slug !== state.slug || dirty(record) || record.saving || record.hash === file.hash) return;
@@ -756,11 +1072,15 @@
       paintMeta();
     }
   }
-  function fileDraft(copy = null) {
+  function fileDraft(copy = null, role = "") {
     pendingCopy = copy;
     pendingCopyScope = { slug: state.slug, runId: state.runId };
     $("studio-file-title").textContent = copy ? "Copy artifact to package" : "New package file";
     $("studio-file-error").textContent = "";
+    $("role-label").hidden = $("file-role").hidden = Boolean(copy);
+    $("file-role").value = role;
+    $("file-language").hidden = true;
+    $("role-help").textContent = "";
     const origin = $("studio-file-origin");
     origin.hidden = !copy;
     if (copy) origin.textContent = `${copy.path} · conversation revision ${(copy.revision || "unknown").slice(0, 12)}. ` +
@@ -772,7 +1092,22 @@
       spec: "statement" }[copy?.kind] || "";
     $("studio-new-path").value = copy?.packageDraft ? copy.path : copy ? [folder, name].filter(Boolean).join("/") : "";
     $("studio-file-dialog").showModal();
+    if (role) suggestPath();
   }
+  function suggestPath() {
+    const role = $("file-role").value;
+    const language = $("file-language");
+    language.hidden = !role || role.includes(".");
+    const proposed = !language.hidden ? role + "." + language.value : role;
+    let path = proposed;
+    for (let n = 2; path && (hasSavedFile(path) || models.has(fileKey(path))); n++) {
+      path = proposed.replace(/\.[^.]+$/, "-" + n + "$&");
+    }
+    $("studio-new-path").value = path;
+    $("role-help").textContent = role.startsWith("generators/") ? "Read one integer seed from standard input. Print one test case."
+      : role.startsWith("input_validators/") ? "Read standard input. Exit 42 for valid input and reject malformed data." : "";
+  }
+  $("file-role").onchange = $("file-language").onchange = suggestPath;
   async function previewPackage() {
     const intent = packageIntent;
     const select = $("studio-package-select");
@@ -862,7 +1197,7 @@
     setLayout("chat");
     composer.focus();
   }
-  const operationNames = { run: "Run code", answers: "Build expected answers", verify: "Verify package",
+  const operationNames = { run: "Run code", tests: "Tests", generate: "Generate tests", answers: "Build expected answers", verify: "Verify package",
     export: "Export ZIP", "measure-limits": "Measure limits", review: "Review changes",
     compare: "Compare solutions", handoff: "Setter handoff", problems: "Problems", conflict: "File changed on disk" };
   const outputBody = $("studio-output-body");
@@ -932,9 +1267,13 @@
       if (mode === "run") {
         const previous = recentRun();
         if (previous && !newRun) paintRunResult(previous);
-        else paintRun(info);
+        else {
+          const settings = await api("/api/settings");
+          if (epoch === outputEpoch) paintRun(info, settings);
+        }
       }
       if (mode === "verify") paintVerify(info);
+      if (mode === "tests" || mode === "generate") paintTests(info);
       if (mode === "answers") await paintAnswers(info, epoch);
       if (mode === "export") paintExport(info);
       if (mode === "measure-limits") outputBody.append(
@@ -1016,13 +1355,22 @@
       fallback.setSelectionRange(offset, offset);
     }
   }
-  function paintRun(info) {
+  function paintRun(info, settings) {
     const files = info.tree.filter(file => file.type === "file" && runnable(file.path));
     const setup = readRunSetup();
     const select = node("select");
+    const backend = node("select");
+    backend.setAttribute("aria-label", "Runner");
+    backend.append(new Option("Local", "local"));
+    for (const [id, label] of [["isolate", "Isolate"], ["judge0", "Judge0"]]) {
+      const available = Boolean(settings[id + "Url"]);
+      const option = new Option(label + (available ? "" : " · configure first"), id);
+      option.disabled = !available;
+      backend.append(option);
+    }
     select.setAttribute("aria-label", "Saved source");
     for (const file of files) select.append(new Option(file.path, file.path));
-    const preferred = setup.path || active()?.path;
+    const preferred = setup.path || (setup.casePath ? null : active()?.path);
     if (files.some(file => file.path === preferred)) select.value = preferred;
     else if (files.some(file => file.path.startsWith("submissions/accepted/"))) {
       select.value = files.find(file => file.path.startsWith("submissions/accepted/")).path;
@@ -1040,10 +1388,13 @@
     let expectation = setup.expected;
     let receipt = setup.receipt;
     const note = node("p", "", "muted");
-    const persist = () => local.write(runKey(), { path: select.value, casePath: cases.value || null,
-      stdin: cases.value ? "" : stdin.value, expected: cases.value ? undefined : expectation,
-      receipt: cases.value ? undefined : receipt });
-    const runRequest = async saveFirst => {
+    const persist = () => {
+      const saved = { path:select.value, casePath:cases.value || null, stdin:cases.value ? "" : stdin.value,
+        expected:cases.value ? undefined : expectation, receipt:cases.value ? undefined : receipt };
+      local.write(runKey(),saved);
+      if (!cases.value) local.write(runKey() + ":" + select.value, saved);
+    };
+    const runRequest = async (saveFirst, allSamples = false) => {
       const slug = info.slug;
       const record = models.get(fileKey(select.value));
       const path = select.value;
@@ -1053,14 +1404,23 @@
       if (saveFirst && (!record || !await save(record) || dirty(record))) return;
       if (slug !== state.slug || info.slug !== state.info?.slug) return;
       persist();
-      await launchJob("run", { path, casePath, stdin: input, expected, asJob: true,
+      await launchJob("run", { path, casePath, stdin: input, expected, asJob: true, allSamples,
+        backend: backend.value, endpoint: settings[backend.value + "Url"],
         expectedHash: saveFirst ? record.hash : undefined });
     };
     const run = button("Run saved source", task(() => runRequest(false)), "primary");
     const saveRun = button("Save & Run", task(() => runRequest(true)));
+    const samples = button("Run all samples", task(() => runRequest(false, true)));
+    const notice = node("p", "", "muted");
     let load = 0;
     const update = (loading = false, failed = false) => {
-      run.disabled = loading || failed || !files.length;
+      const remote = backend.value !== "local";
+      const blocked = remote && (privateInput(cases.value) || select.value.startsWith("data/"));
+      notice.textContent = blocked ? "Private cases must run locally." : remote
+        ? "Run sends saved source and input to " + settings[backend.value + "Url"] + "."
+        : "Local execution on this machine. Only run trusted code.";
+      run.disabled = loading || failed || !files.length || blocked;
+      samples.disabled = remote || !inputs.some(i => i.path.startsWith("data/sample/"));
       saveRun.hidden = !dirty(models.get(fileKey(select.value)));
       saveRun.disabled = run.disabled;
       note.textContent = expectation === undefined || cases.value ? "" : "Attached expected output: " + expectation +
@@ -1071,26 +1431,114 @@
       stdin.readOnly = Boolean(cases.value);
       update(true);
       try {
-        stdin.value = cases.value ? await fetchCase(cases.value, info.slug).then(body => request === load ? body : stdin.value) : "";
+        const data = cases.value ? await fetchCase(cases.value,info.slug) :
+          local.read(runKey() + ":" + select.value)?.stdin || "";
+        if (request === load && stdin.isConnected) stdin.value = data;
         if (request === load && stdin.isConnected) { persist(); update(); }
       } catch (error) {
         if (request === load && stdin.isConnected) { stdin.value = ""; update(false, true); throw error; }
       }
     });
-    select.onchange = () => { persist(); update(); };
+    select.onchange = () => {
+      if (!cases.value && !receipt) {
+        const saved = local.read(runKey() + ":" + select.value);
+        stdin.value = saved?.stdin || "";
+        expectation = saved?.expected;
+        receipt = saved?.receipt;
+      }
+      persist(); update();
+    };
+    backend.onchange = () => update();
     stdin.oninput = () => { expectation = receipt = undefined; persist(); update(); };
     cases.onchange = () => { expectation = receipt = undefined; loadInput(); };
     run.disabled = !files.length;
-    outputBody.append(node("p", files.length
-      ? "Local runner · executes the saved source on the host. Only run code you trust."
-      : "Save a C, C++, Python or Java file to run it."));
+    if (!files.length) outputBody.append(node("p", "Save a C, C++, Python or Java file to run it."));
     if (files.length) {
-      outputBody.append(select, cases, stdin, note, node("div", undefined, "studio-evidence-actions"));
-      outputBody.lastElementChild.append(run, saveRun);
+      outputBody.append(select, cases, backend, button("Runner settings", () => tools("preferences")),
+        notice, stdin, note, node("div", undefined, "studio-evidence-actions"));
+      outputBody.lastElementChild.append(run, saveRun, samples);
       update();
       if (cases.value) loadInput();
     }
     appendDraftNote();
+  }
+  function paintTests(info) {
+    const inputs = info.tree.filter(item => item.type === "file" && /^data\/.+\.in$/.test(item.path));
+    const generators = info.tree.filter(item => item.type === "file" && item.path.startsWith("generators/") && runnable(item.path));
+    const add = role => { closeOutput(); fileDraft(null, role); };
+    outputBody.append(button("Add sample", () => add("data/sample/sample.in")),
+      button("Add secret test", () => add("data/secret/test.in")),
+      button("Add generator", () => add("generators/generate")),
+      button("Build expected answers", () => openOutput("answers")));
+    if (generators.length) {
+      const form = node("form", undefined, "studio-generator");
+      const source = node("select");
+      for (const item of generators) source.append(new Option(item.path, item.path));
+      if (generators.some(item => item.path === active()?.path)) source.value = active().path;
+      const seed = node("input"), count = node("input");
+      for (const [field, label, max] of [[source, "Generator"], [seed, "First seed", 2147483647], [count, "Cases", 20]]) {
+        const wrapper = node("label", label);
+        if (max) Object.assign(field, { type: "number", required: true, min: field === count ? 1 : 0, max, value: 1 });
+        wrapper.append(field);
+        form.append(wrapper);
+      }
+      form.append(node("button", "Generate tests", "primary"));
+      form.onsubmit = task(async event => {
+        event.preventDefault();
+        if (dirty(models.get(fileKey(source.value)))) { showNotice("Save the generator before running it."); return; }
+        currentOutput = "generate";
+        await launchJob("generate", { path: source.value, seed: seed.valueAsNumber, count: count.valueAsNumber });
+      });
+      outputBody.append(form, node("p", "Runs the saved generator once per seed on standard input. Review the output before saving.", "muted"));
+    }
+    outputBody.append(node("h3", inputs.length + " saved inputs"));
+    for (const { path } of inputs) {
+      const answer = path.replace(/\.in$/, ".ans");
+      const row = node("div", undefined, "studio-test-row");
+      const open = target => task(async () => { closeOutput(); await openFile(target, { pinned: true }); });
+      row.append(node("strong", path.slice(5)), button("Input", open(path)),
+        hasSavedFile(answer) ? button("Answer", open(answer)) : node("span", "Needs answer", "muted"),
+        button("Run case", () => prepareRun({ casePath: path, path: active()?.path.startsWith("submissions/")
+          ? active().path : info.tree.find(item => item.path.startsWith("submissions/accepted/") && runnable(item.path))?.path })));
+      outputBody.append(row);
+    }
+  }
+  function paintGenerated(data, slug) {
+    outputBody.append(node("h3", "Preview generated tests"), node("p", data.generator, "muted"));
+    const available = [];
+    for (const item of data.cases) {
+      const path = "data/secret/seed-" + item.seed + ".in";
+      const taken = hasSavedFile(path) || dirty(models.get(fileKey(path))) || savedDraft(slug, path);
+      const details = node("details", undefined, "studio-test");
+      details.open = data.cases.length < 4;
+      const status = item.valid === false ? "Rejected · " + item.message :
+        taken ? "Already exists" : item.valid ? "Valid" : "No validator";
+      details.append(node("summary", path + " · " + status), node("pre", item.input));
+      outputBody.append(details);
+      if (!taken && item.valid !== false) available.push({ path, content: item.input });
+    }
+    const saveCases = button("Save " + available.length + " new tests", task(async () => {
+      saveCases.disabled = true;
+      const epoch = outputEpoch;
+      let saved = 0, snapshot = data.snapshot;
+      try {
+        for (const item of available) {
+          if (state.slug !== slug || outputEpoch !== epoch) break;
+          if (dirty(models.get(fileKey(item.path))) || savedDraft(slug, item.path)) continue;
+          const result = await api(packageApi("/file", slug), { ...item, expectedHash: null, expectedSnapshot: snapshot });
+          snapshot = result.snapshot;
+          saved++;
+        }
+      } finally {
+        await loadPackage(slug);
+        if (state.slug === slug && outputEpoch === epoch) {
+          openOutput("tests");
+          showNotice(saved + " generated tests saved.");
+        }
+      }
+    }), "primary");
+    saveCases.disabled = !available.length;
+    outputBody.append(saveCases, button("Back to tests", () => openOutput("tests")));
   }
   function appendDraftNote() {
     const count = [...models.values()].filter(item => item.slug === state.slug && dirty(item)).length;
@@ -1124,8 +1572,34 @@
   }
   function paintRunResult(data) {
     freshness(data.snapshot);
-    outputBody.append(node("p", "Local process · " + (data.casePath || "custom input"), "muted"));
+    outputBody.append(button("New run", () => openOutput("run", true)));
+    const runs = local.read("recent:" + runResultKey(state.runId, state.slug), []);
+    if (runs.length) {
+      const list = node("select");
+      list.setAttribute("aria-label", "Recent runs");
+      list.append(new Option("Run history", ""));
+      runs.forEach((r, i) => list.append(new Option(r.at + " · " + r.path + " · " + (r.casePath || (r.samples ? "samples" : "custom")), i)));
+      list.onchange = () => {
+        if (!list.value) return;
+        outputBody.replaceChildren();
+        paintRunResult(runs[Number(list.value)]);
+      };
+      outputBody.append(list);
+    }
+    if (data.samples) {
+      outputBody.append(node("p", data.path + " · " + data.samples.length + " sample runs"));
+      for (const test of data.samples) {
+        const label = !test.ok ? "Failed" : test.matches == null ? "No comparison" : test.matches ? "Matched" : "Mismatch";
+        outputBody.append(button(test.casePath + " · " + label + " · " + test.ms + " ms",
+          () => prepareRun({path:data.path, casePath:test.casePath})));
+        if (test.stderr) outputBody.append(node("pre",test.stderr));
+      }
+      return;
+    }
+    outputBody.append(node("p", (data.backend || "Local process") + " · " + (data.casePath || "custom input"), "muted"));
+    if (data.compileOutput) section("Compiler output", data.compileOutput);
     outputBody.append(node("p", data.path + " · " + (data.timedOut ? "Timed out"
+      : data.backend ? data.status + " · " + data.ms + " ms" + (data.memory != null ? " · " + data.memory + " KiB" : "")
       : data.stage === "compile" ? "Compile failed" : "exit " + data.exitCode + " · " + data.ms + " ms")));
     section("Standard output", data.stdout || "(empty)");
     if (data.comparison) {
@@ -1259,9 +1733,18 @@
     }
     if (report.negative?.length) {
       const negative = node("details", undefined, "studio-test");
+      negative.open = true;
       negative.append(node("summary", `${report.negative.length} known-bad solution(s)`));
       for (const result of report.negative) {
         negative.append(node("p", `${result.path} · ${result.status === "killed" ? "caught by " + result.test : result.status}`));
+        if (result.error) negative.append(node("pre", result.error));
+        for (const failure of result.failures || []) {
+          const details = node("details");
+          details.append(node("summary", failure.path + " · " + failure.verdict),
+            node("pre", "Expected\n" + failure.expected + "\nActual\n" + (failure.actual || "(no output)")));
+          if (current) details.append(button("Replay failing case", () => prepareRun({ path: result.path, casePath: failure.path })));
+          negative.append(details);
+        }
         if (result.counts) negative.append(node("p", Object.entries(result.counts).filter(([, count]) => count)
           .map(([verdict, count]) => `${count} ${verdict}`).join(" · "), "muted"));
       }
@@ -1365,6 +1848,8 @@
     }
     if (info.archive?.status === "ready") {
       outputBody.append(downloadLink(workflow.snapshot));
+      outputBody.append(node("p", "For a pre-created DOMjudge problem, match its external ID to the filename without .zip. Use " +
+        archive.filename.replace(/\.zip$/, "") + ".", "muted"));
       if (archive.createdAt) outputBody.append(node("p", "Generated " + receiptDate(archive.createdAt), "muted"));
     } else {
       outputBody.append(node("p", "Generate a DOMjudge ZIP for the current verified package."));
@@ -1495,7 +1980,7 @@
     const newest = evidence.at(-1);
     const lines = [name,
       view ? `Conversation revision ${revisionLabel(view.revision)} · ${String(view.status).replaceAll("_", " ")}` : "Manual workspace",
-      endpoint ? `Endpoint decision: ${endpointLabel(endpoint.optionId)} · author input ${endpoint.sourceId}` : "Endpoint decision: unrecorded",
+      endpoint ? `Endpoint decision: ${endpointLabel(endpoint.optionId)} · author input ${endpoint.sourceId}` : null,
       newest ? `Conversation evidence: ${evidence.length} case receipt(s); latest ${newest.id}${/simulat|fake/i.test(newest.worker || "") ? " (simulation)" : ""}.` : null,
       info ? `Package verification: ${info.lastReport?.status || "not run"}${info.lastReport?.snapshot ? " · " + revisionLabel(info.lastReport.snapshot) : ""}${info.lastReport && !current ? " (earlier revision)" : ""}.` : "Linked package: none.",
       view?.pendingDecision ? `Open: ${view.pendingDecision.kind.replaceAll("_", " ")} decision.` : null,
@@ -1559,7 +2044,7 @@
     const job = { slug, runId: state.runId, mode, name: operationNames[mode], sequence: ++latestJob,
       requestId: crypto.randomUUID(),
       runSetup: mode === "run" ? readRunSetup() : null, startedAt: new Date().toISOString(),
-      cancellable: ["verify", "answers", "measure-limits"].includes(mode) };
+      cancellable: ["verify", "answers", "measure-limits", "generate", "run"].includes(mode) };
     state.job = job;
     rememberJob(job);
     paintJob(job);
@@ -1584,7 +2069,7 @@
     await watchJob(job, started);
   }
 
-  const jobTitles = { run: "Run code", verify: "Package verification", answers: "Generate answers",
+  const jobTitles = { run: "Run code", generate: "Generate tests", verify: "Package verification", answers: "Generate answers",
     "measure-limits": "Measure limits", export: "Package export" };
   const jobKey = (runId, slug) => `pending-job:${runId || "manual"}:${slug}`;
   function rememberJob(job) {
@@ -1623,7 +2108,7 @@
     const saved = local.read(jobKey(state.runId, state.slug));
     if (!saved?.requestId || saved.slug !== state.slug || saved.runId !== state.runId || !jobTitles[saved.mode]) return;
     const job = { ...saved, name: operationNames[saved.mode], sequence: ++latestJob,
-      cancellable: ["verify", "answers", "measure-limits"].includes(saved.mode) };
+      cancellable: ["verify", "answers", "measure-limits", "generate", "run"].includes(saved.mode) };
     state.job = job;
     recoverJob(job);
   }
@@ -1664,6 +2149,13 @@
         result.result = data;
         const key = runResultKey(job.runId, slug);
         completedRuns.set(key, data);
+        const historyKey = "recent:" + key;
+        const past = { ...data, at: new Date().toLocaleTimeString(), stdout:data.stdout?.slice(0,4000),
+          stderr:data.stderr?.slice(0,1500), compileOutput:data.compileOutput?.slice(0,1500),
+          runSetup: (data.runSetup?.stdin?.length || 0) <= 8000 ? data.runSetup : null,
+          samples:data.samples?.slice(0,50),
+          previewTruncated:(data.stdout?.length || 0)>4000 || (data.stderr?.length || 0)>1500 };
+        local.write(historyKey, [past, ...local.read(historyKey,[])].slice(0,10));
         local.write(key, { ...data, stdout: data.stdout?.slice(0, 40000),
           stderr: data.stderr?.slice(0, 40000), previewTruncated: (data.stdout?.length || 0) > 40000 ||
             (data.stderr?.length || 0) > 40000 });
@@ -1682,6 +2174,9 @@
         return;
       }
       const info = await loadPackage(slug);
+      if (info && (mode === "measure-limits" || mode === "answers")) {
+        await refreshPackageTitle(slug, info, mode === "answers");
+      }
       if (job.sequence !== latestJob) return;
       if (!jobVisible(job)) {
         showNotice(job.name + " finished for " + slug + ".");
@@ -1693,6 +2188,7 @@
       const data = result.result;
       if (mode === "verify") paintVerify(info);
       if (mode === "run") paintRunResult(data);
+      if (mode === "generate") paintGenerated(data, slug);
       if (mode === "answers") {
         outputStatus.textContent = data.written + " answer file(s) written" + (data.ok ? "." : " · incomplete.");
         local.write("operation-result:" + slug + ":" + mode, { summary: outputStatus.textContent, snapshot: info?.snapshot });
@@ -1784,8 +2280,9 @@
     state.slug = slug || "";
     state.selected = "";
     state.info = null;
+    $("chat-workspace").hidden = true;
     state.files = [];
-    $("studio-new-file").hidden = true;
+    $("studio-new-file").hidden = $("studio-manage").hidden = true;
     $("studio-package-label").textContent = "Conversation artifacts";
     if (!preserveDrawer) $("studio-output").hidden = $("studio-output-split").hidden = true;
     syncOutputLayout();
@@ -1833,7 +2330,8 @@
   async function restorePackage(runId, preserveDrawer) {
     const request = ++requests;
     const requestedLayout = layoutVersion;
-    const saved = local.read(placeKey() + local.tab, local.read(placeKey() + "latest"));
+    const key = runId ? placeKey() : "place:manual:" + (local.read("manual-package") || "") + ":";
+    const saved = local.read(key + local.tab, local.read(key + "latest", !runId ? local.read("place:manual:latest") : null));
     restoringPlace = request;
     state.linkState = "loading";
     const refreshDrawer = () => {
@@ -1852,6 +2350,11 @@
       if (!saved && state.view?.capabilities?.provider === "studio-sample") setLayout("chat", true);
       if (runId && !link?.slug) $("studio-link-recent").hidden = !local.read("manual-package");
       await restorePlace(request, saved, requestedLayout);
+      if (!runId && state.slug && request === requests && !state.selected) {
+        setLayout("editor", true);
+        const statement = state.files.find(file => /^(problem_statement|statement)\/problem\.en\.tex$/.test(file.path));
+        if (statement) await openFile(statement.path, { pinned: true, link: false });
+      }
       if (request === requests && requestedLayout === layoutVersion) await applyAddress();
     } catch (error) {
       if (request !== requests) return;
@@ -1873,7 +2376,7 @@
     const artifacts = view?.artifacts || [];
     const changed = JSON.stringify(artifacts.map(a => [a.id, a.validity])) !== JSON.stringify(state.artifacts.map(a => [a.id, a.validity]));
     state.artifacts = artifacts;
-    $("studio-proof").disabled = !currentProof();
+    $("studio-proof").disabled = !currentProof() && !state.files.some(f=>f.type==="file" && navigation.category(f.path)==="Proof and editorial");
     $("studio-proof").title = currentProof() ? "Open the current proof or editorial" : "Ask for a proof or editorial in chat";
     if (runId === state.runId) {
       if (changed) {
@@ -1888,13 +2391,19 @@
       return;
     }
     const firstSelection = state.runId === null;
+    if (runId) startScreen(false);
     rememberPlace();
     closedTabs = [];
     $("studio-link-recent").hidden = true;
     state.runId = runId;
+    showManualHeader();
     await restorePackage(runId, firstSelection);
+    if (firstSelection && !runId && !state.slug && !composer.value && !$("studio-title").title) newProblem();
+    await recentProblems();
   }));
   window.addEventListener("popstate", () => {
+    const workspace = navigation.target().workspace;
+    if (workspace && (state.runId || workspace !== state.slug)) { task(() => openManual(workspace,true))(); return; }
     if (navigation.target().problem === state.runId) {
       const target = navigation.target();
       if (!target.file && !target.artifact) setLayout("chat");
@@ -1946,21 +2455,26 @@
       const result = runId ? await api(runApi("/studio-package", runId), { name, slug,
         syncTitle: !slug || (!$("studio-sync-title-row").hidden && $("studio-sync-title").checked),
         ...intent.preview.data.basis })
-        : slug ? { slug } : await api("/api/workspaces", { name });
+        : slug ? { slug } : await api("/api/workspaces", { name, manual: true });
       $("studio-package-dialog").close();
+      if (!runId && !state.runId) {
+        await openManual(result.slug);
+        if (intent.copy && result.slug === state.slug) fileDraft(intent.copy);
+        return;
+      }
       if (runId === state.runId) {
         rememberPlace();
         requests++;
         state.linkState = "ready";
         state.link = result;
-        if (!runId) local.write("manual-package", result.slug);
         $("studio-link-recent").hidden = true;
         if (state.slug !== result.slug) await selectPackage(result.slug);
         else await refreshPackageTitle(result.slug);
         if (runId !== state.runId || result.slug !== state.slug) return;
         if (intent.selected && models.has(intent.selected) && related(models.get(intent.selected))) selectFile(intent.selected);
         rememberPlace();
-        showNotice(runId ? "Judge package linked." : "Manual package opened.");
+        await recentProblems();
+        showNotice("Judge package linked.");
         if (intent.copy && intent.copy.runId === state.runId) fileDraft(intent.copy);
       }
     } catch (error) {
@@ -2016,6 +2530,7 @@
       rememberDraft(record);
     }
     $("studio-file-dialog").close();
+    if (!$("studio-output").hidden) closeOutput();
     state.mode = "edit";
     selectFile(key);
     showNotice(copy ? "Copied to a draft. Save to update the package." : "Draft opened. Save to add it to the package.");
@@ -2056,12 +2571,59 @@
   $("studio-files").onclick = openFileSearch;
   $("studio-skip").onclick = event => {
     event.preventDefault();
+    if (!$("workspace-start").hidden) { $("manual-name").focus(); return; }
     setLayout("chat");
     composer.focus();
   };
   $("studio-commands").onclick = openCommands;
-  $("studio-open-problem").onclick = openProblems;
-  $("studio-nav").onclick = openProblems;
+  $("studio-open-problem").onclick = $("studio-nav").onclick = $("manual-open").onclick = task(openProblems);
+  $("studio-create").onclick = newProblem;
+  $("manual-back").onclick = () => {
+    startScreen(false);
+    showManualHeader();
+  };
+  $("manual-rename").onclick = () => {
+    const slug = state.slug, snapshot = state.info.snapshot;
+    const form = $("manual-rename-form");
+    const message = form.querySelector("[role=alert]");
+    message.textContent = "";
+    $("manual-new-title").value = state.info.meta.name;
+    form.onsubmit = task(async event => {
+      event.preventDefault();
+      if (slug !== state.slug || state.runId) return;
+      try {
+        await api(packageApi("/title", slug), { name: $("manual-new-title").value.trim(), expectedSnapshot: snapshot });
+        $("manual-rename-dialog").close();
+        await refreshPackageTitle(slug);
+        await recentProblems();
+      } catch (error) { message.textContent = error.message; }
+    });
+    $("manual-rename-dialog").showModal();
+  };
+  $("manual-sample").onclick = task(() => openSample());
+  $("manual-chat").onclick = () => $("collab-new").click();
+  window.addEventListener("studio-show-chat", () => {
+    startScreen(false);
+    showManualHeader();
+    setLayout("chat");
+  });
+  $("manual-create").onsubmit = task(async event => {
+    event.preventDefault();
+    const name = $("manual-name").value.trim();
+    if (!name) { $("manual-error").textContent = "Enter a problem name."; return; }
+    const submit = event.currentTarget.querySelector("button");
+    submit.disabled = true;
+    try {
+      const idea = $("manual-idea").value.trim(), discuss = $("manual-discuss").checked;
+      const created = await api("/api/workspaces", { name, manual: true, idea,
+        author:$("manual-author").value.trim(), shortName:$("manual-label").value.trim() });
+      $("manual-create").reset();
+      $("manual-error").textContent = "";
+      await openManual(created.slug);
+      if (discuss && state.slug === created.slug) stageDiscussion(idea || name);
+    } catch (error) { $("manual-error").textContent = error.message; }
+    finally { submit.disabled = false; }
+  });
   function treeVisibility(show) {
     $("studio-workspace").dataset.tree = show ? "open" : "closed";
     $("studio-toggle-tree").textContent = show ? "Hide tree" : "Show tree";
@@ -2071,11 +2633,15 @@
   }
   $("studio-toggle-tree").onclick = () => treeVisibility($("studio-workspace").dataset.tree !== "open");
   treeVisibility(local.read("tree-visible", true));
-  $("studio-proof").onclick = task(async () => {
+  async function openProof() {
     const proof = currentProof();
-    if (!proof) return showNotice("Ask the agent to develop a proof or editorial first.");
-    await loadArtifact(proof.id);
-  });
+    if (proof) return loadArtifact(proof.id);
+    const saved = state.files.find(f=>f.type==="file" && navigation.category(f.path)==="Proof and editorial");
+    if (saved) return openFile(saved.path, { pinned:true });
+    if (state.slug) return fileDraft(null,"editorial/proof.md");
+    showNotice("Open a workspace or develop a proof in chat.");
+  }
+  $("studio-proof").onclick = task(openProof);
   $("studio-hide-files").onclick = () => { setLayout("chat"); $("studio-files").focus(); };
   $("studio-close-output").onclick = closeOutput;
   $("studio-ledger").onclick = () => {
@@ -2166,4 +2732,24 @@
   setSizes();
   paintTree();
   theme(themeSelect.value);
+  // The local workspace must still open if the optional chat API is unavailable.
+  task(async () => {
+    if (navigation.target().workspace && !navigation.target().problem) {
+      const slug = navigation.target().workspace;
+      await recentProblems();
+      if (manualProblems.some(p=>p.slug===slug)) { await openManual(slug,true); return; }
+      showNotice("This saved workspace is unavailable.");
+      history.replaceState(null,"",location.pathname + location.search);
+    }
+    if (!navigation.target().problem && !local.read("conversation", local.legacy("authorAgent.engineRun", ""), true)) {
+      state.runId = "";
+      await restorePackage("", true);
+      if (!state.runId && !state.slug && !composer.value && !$("studio-title").title) newProblem();
+    }
+    await recentProblems();
+    if (location.hash === "#ai-settings") {
+      history.replaceState(null, "", location.pathname + location.search);
+      await openAISettings();
+    }
+  })();
 })();

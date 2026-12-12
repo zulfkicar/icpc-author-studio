@@ -1,4 +1,7 @@
-# How to use the workbench
+# Earlier workbench reference
+
+For the current product, see [Studio workflows](STUDIO-WORKFLOWS.md) and
+[local setup](SETUP.md). The sections below document the older interface.
 
 This is the local single-author workflow. It covers the authoring app, the
 optional local DOMjudge loop, and the commands you will actually type.
@@ -7,7 +10,7 @@ optional local DOMjudge loop, and the commands you will actually type.
 
 - Windows 11 with WSL2 + Docker Desktop, or Linux with Docker.
 - A provider key for an OpenAI-compatible chat endpoint.
-- The repository at `C:\Projects\author-agent` (or your clone path).
+- A local checkout of the repository.
 
 The app is a **local single-user tool**. Do not expose port 8787 or share
 `.author-agent/`.
@@ -15,7 +18,7 @@ The app is a **local single-user tool**. Do not expose port 8787 or share
 ## 2. First run
 
 ```powershell
-cd C:\Projects\author-agent
+Set-Location icpc-author-studio
 Copy-Item .env.example .env
 # edit .env and set AUTHOR_AGENT_API_KEY=<your key>
 .\scripts\docker-up.ps1

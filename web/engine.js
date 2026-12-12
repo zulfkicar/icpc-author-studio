@@ -25,7 +25,8 @@
   }
   let draftTitle = studio ? local.read("draft-title", local.legacy(DRAFT_TITLE_KEY, "", true), true) : "";
   const navigation = window.StudioNavigation;
-  let currentRun = studio ? navigation.target().problem || rememberedRun() || "" : "";
+  let manualSlug = studio ? navigation.target().workspace || local.read("manual-package") || "" : "";
+  let currentRun = studio ? navigation.target().problem || (!navigation.target().workspace && rememberedRun()) || "" : "";
   let view = null;
   let cursor = 0;
   let pollTimer = null;
@@ -33,7 +34,7 @@
   let defaultCapabilities = null;
   let optionsSignature = "";
   const providerPicker = $("studio-provider");
-  const providerLabels = { custom: "Saved provider", "studio-sample": "Sample (scripted)", openrouter: "OpenRouter",
+  const providerLabels = { custom: "OpenAI compatible", "studio-sample": "Sample (scripted)", openrouter: "OpenRouter",
     opencode: "OpenCode Console", "opencode-go": "OpenCode Go" };
   let newPending = studio && local.read("new-problem", Boolean(draftTitle && !currentRun), true);
   let transcriptSignature = "";
@@ -47,7 +48,7 @@
   const queuedMessages = [];
   const activeQueue = [];
   const requestReceipts = new Map();
-  const draftPrefix = run => "composer:" + (run || "new") + ":";
+  const draftPrefix = run => "composer:" + (run || (manualSlug ? "manual:" + manualSlug : "new")) + ":";
   const draftKey = run => draftPrefix(run) + local.tab;
 
   function rememberRun(run) {
@@ -155,8 +156,8 @@
       : "simulated worker (no C++ execution or containment)";
     node.append(document.createTextNode(
       "This conversation uses " + mode + " and a " + worker + ". "
-      + "It exercises workflow mechanics; it is not autonomous judgment, compiled evidence or delivery approval. "
-      + (cap.delivery && cap.delivery.supported ? "" : "Delivery, export and restore mutations are disabled in V0-V3.")
+      + "Verify the saved package before release. "
+      + (studio ? " Use Export ZIP to review and approve saved files." : "")
     ));
     if (cap.decisionModel) {
       const decision = cap.decisionModel;
@@ -170,7 +171,8 @@
 
   function showProvider(caps, runCaps = null) {
     if (!providerPicker) { renderDisclosure(runCaps || caps); return; }
-    const options = [{ id: "custom" }, ...(caps.providers || [])];
+    const options = [...(caps.providers || [])];
+    if (!options.length || caps.modelConfigured || caps.demoMode) options.unshift({ id: "custom" });
     const bound = runCaps?.provider;
     if (bound && !options.some(item => item.id === bound)) options.push({ id: bound });
     const signature = options.map(item => item.id).join(",");
@@ -179,7 +181,7 @@
       providerPicker.replaceChildren(...options.map(item => new Option(providerLabels[item.id] || item.id, item.id)));
     }
     const preferred = local.legacy("authorAgent.provider");
-    providerPicker.value = bound || (options.some(item => item.id === preferred) ? preferred : "custom");
+    providerPicker.value = bound || (options.some(item => item.id === preferred) ? preferred : options[0].id);
     providerPicker.disabled = Boolean(runCaps);
     providerPicker.title = runCaps ? "Choose a provider when starting a new problem" : "Provider for this new conversation";
     const choice = caps.providers?.find(item => item.id === providerPicker.value);
@@ -280,10 +282,10 @@
     titleTimer = setTimeout(previewTitle, 160);
   });
   document.addEventListener("keydown", (event) => {
-    if (!studio || event.key !== "F2" || event.isComposing || nameButton.disabled ||
+    if (!studio || document.body.hasAttribute("data-start") || event.key !== "F2" || event.isComposing || nameButton.disabled ||
         document.querySelector("dialog[open]") || event.target.closest("input, textarea, select, [contenteditable], .monaco-editor")) return;
     event.preventDefault();
-    nameButton.click();
+    (document.body.hasAttribute("data-manual") ? $("manual-rename") : nameButton).click();
   });
 
   $("studio-title-dialog")?.addEventListener("cancel", (event) => {
@@ -602,7 +604,7 @@
     const inputStatuses = new Map((view?.inputs || []).map(item => [item.id, item.status]));
     const decisions = view?.collaboration?.decisions || [];
     const evidence = { ...earlierEvidence, ...(view?.evidenceCards || {}) };
-    const signature = JSON.stringify([currentRun, messages, view?.pendingDecision, [...inputStatuses], requestReceipts.size,
+    const signature = JSON.stringify([currentRun, manualSlug, messages, view?.pendingDecision, [...inputStatuses], requestReceipts.size,
       evidence, decisions, view?.mutationCampaigns, view?.artifacts?.map(artifact => [artifact.id, artifact.path, artifact.kind, artifact.current, artifact.validity])]);
     if (studio && signature === transcriptSignature) return;
     transcriptSignature = signature;
@@ -616,15 +618,16 @@
     if (!currentRun) {
       const empty = el("div", "desk-empty");
       empty.append(el("div", "desk-empty-kicker", "Start here"));
-      empty.append(el("h3", null, "What problem are you setting?"));
+      empty.append(el("h3", null, studio && manualSlug ? "What would you like to check?" : "What problem are you setting?"));
       empty.append(el("p", null,
-        studio ? "Start with an interval or scheduling idea. Develop the rules, proof, and tests in chat, or open a package for manual work."
+        studio ? (manualSlug ? "Attach saved files for review or describe a specific question. You can inspect the draft before sending."
+          : "Describe the task, its constraints or an approach you want to test. You can refine the statement and proof together.")
           : "Describe an incomplete idea in a sentence. The desk will frame it, ask only the questions that change the work, and keep the statement, solution, tests and evidence together."));
       empty.append(el("p", "desk-examples-label", "Example starting points"));
       const examples = el("div", "desk-empty-examples");
       [
-        "A booking problem with start and finish times and a reward for each job.",
-        "Help me turn a rough interval idea into a proof and a test plan.",
+        "Check the statement for ambiguous rules and missing bounds.",
+        "Find an edge case that challenges my solution and explain why.",
       ].forEach((text) => {
         const button = el("button", "desk-example", text);
         button.type = "button";
@@ -638,7 +641,7 @@
         examples.append(button);
       });
       empty.append(examples);
-      if (studio) {
+      if (studio && !manualSlug) {
         const sample = el("button", "desk-example", "Try Canal Bookings sample");
         sample.type = "button";
         sample.onclick = () => window.dispatchEvent(new Event("studio-open-sample"));
@@ -978,10 +981,10 @@
     box.append(el("p", "muted small",
       "Model attempts " + (budget.modelAttemptsUsed || 0) + "/" + (budget.modelAttemptsLimit || 0)
       + " · cases " + (budget.casesUsed || 0) + " · unknown usage: " + (budget.unknownUsage ? "yes" : "no")));
-    if (view.delivery && !view.delivery.supported) {
+    if (!studio && view.delivery && !view.delivery.supported) {
       box.append(el("p", "muted small", "Delivery/export: unsupported in V0-V3. " + (view.delivery.reason || "")));
     }
-    if (view.restoreMutations && !view.restoreMutations.supported) {
+    if (!studio && view.restoreMutations && !view.restoreMutations.supported) {
       box.append(el("p", "muted small", "Restore mutations: disabled. Current-session resume only."));
     }
   }
@@ -1056,13 +1059,12 @@
         rememberRun("");
         restoreComposer("");
       }
-      if (!currentRun && runs.runs && runs.runs.length && !newPending) {
+      if (!studio && !currentRun && runs.runs && runs.runs.length && !newPending) {
         const saved = rememberedRun();
         const match = saved && runs.runs.some((run) => run.runId === saved);
         currentRun = match ? saved : runs.runs[runs.runs.length - 1].runId;
         $("collab-run-select").value = currentRun;
         rememberRun(currentRun);
-        if (studio) restoreComposer(currentRun);
       }
       if (studio) {
         const selected = (runs.runs || []).find(run => run.runId === currentRun);
@@ -1137,7 +1139,8 @@
   function startPolling() {
     if (pollTimer) return;
     pollTimer = setInterval(async () => {
-      if (busy || pollInFlight) return;
+      if (busy || pollInFlight || (studio && !currentRun &&
+          (document.body.hasAttribute("data-start") || document.querySelector('.studio-scene[data-layout="editor"]')))) return;
       pollInFlight = true;
       try { await refresh(); } finally { pollInFlight = false; }
     }, 1800);
@@ -1200,7 +1203,8 @@
       rejected: "Needs attention" }[result.status] || "Received";
   }
 
-  function acceptRequest(request, result) {
+  async function acceptRequest(request, result) {
+    let linkFailed = false;
     local.write("outbox:" + request.id, null);
     requestReceipts.set(result.messageId, result);
     if (result.choiceApplied) local.write("choice:" + result.runId + ":" + result.messageId, true);
@@ -1214,6 +1218,15 @@
       cursor = 0;
       rememberRun(currentRun);
       navigation.go({ problem: currentRun });
+      if (request.linkSlug) {
+        try {
+          await api("/api/engine/runs/" + encodeURIComponent(currentRun) + "/studio-package", {
+            method:"POST", body:{slug:request.linkSlug, expectedSlug:null, syncTitle:false}
+          });
+        } catch {
+          linkFailed = true;
+        }
+      }
       for (const item of outbox("").filter(row => row.tab === request.tab && row.time >= request.time)) {
         item.runId = currentRun;
         local.write("outbox:" + item.id, item);
@@ -1222,13 +1235,15 @@
     }
     renderOutbox();
     if (currentRun === result.runId) {
-      receipt(describeReceipt(result) + (result.choiceApplied && composer.value ? ". Your draft is still here." : ""));
+      receipt(linkFailed ? "Chat saved. Use Package to reconnect the workspace." :
+        describeReceipt(result) + (result.choiceApplied && composer.value ? ". Your draft is still here." : ""));
     }
   }
 
   function outbox(run = currentRun) {
     return local.entries("outbox:").map(([, request]) => request)
-      .filter(request => request.runId === run).sort((a, b) => a.time - b.time);
+      .filter(request => request.runId === run && (run || (request.manualSlug || "") === manualSlug))
+      .sort((a, b) => a.time - b.time);
   }
 
   let reconciling = false;
@@ -1240,7 +1255,7 @@
         if (request.runId !== currentRun) break;
         const result = await lookupRequest(request).catch(() => null);
         if (result?.accepted && request.runId === currentRun && !busy) {
-          acceptRequest(request, result);
+          await acceptRequest(request, result);
           await refresh();
         }
       }
@@ -1306,7 +1321,7 @@
         }
         accepted = await lookupRequest(item).catch(() => null);
         if (accepted?.accepted) {
-          acceptRequest(item, accepted);
+          await acceptRequest(item, accepted);
           await refresh();
         } else {
           item.state = "unknown";
@@ -1333,6 +1348,7 @@
         return;
       }
       const request = { id: uid(), runId: currentRun, message, decisionId, recoverInputId,
+        manualSlug, linkSlug: !currentRun && $("chat-link").checked ? $("chat-link").dataset.slug : "",
         raw: fromComposer && text !== message ? text : undefined,
         provider: providerPicker?.value || "custom", title: draftTitle || undefined,
         time: Date.now(), state: "queued", tab: local.tab };
@@ -1401,6 +1417,7 @@
   async function newConversation() {
     if (studio && busy) { receipt("Wait for the current message before starting another conversation."); return; }
     if (studio) {
+      window.dispatchEvent(new Event("studio-show-chat"));
       if (!currentRun && composer.value.trim()) {
         composer.focus();
         receipt("Your new problem draft is open.");
@@ -1431,6 +1448,7 @@
     }
   });
   $("collab-export").addEventListener("click", async () => {
+    if (studio) { document.querySelector('[data-operation="export"]').click(); return; }
     if (!currentRun) return;
     try {
       await api("/api/engine/runs/" + encodeURIComponent(currentRun) + "/exports", { method: "POST", body: {} });
@@ -1439,6 +1457,7 @@
     }
   });
   $("collab-restore").addEventListener("click", async () => {
+    if (studio) { window.dispatchEvent(new Event("studio-history")); return; }
     if (!currentRun) return;
     try {
       await api("/api/engine/runs/" + encodeURIComponent(currentRun) + "/restores", { method: "POST", body: {} });
@@ -1449,7 +1468,9 @@
 
   window.addEventListener("beforeunload", stopPolling);
   if (studio) {
+    window.addEventListener("studio-provider-saved", () => refresh());
     restoreComposer(currentRun);
+    if (!currentRun) paintTitle(draftTitle);
     composer.addEventListener("input", () => {
       if (!currentRun) {
         newPending = true;
@@ -1471,6 +1492,15 @@
     };
     window.addEventListener("studio-select-problem", event => {
       if (event.detail !== currentRun) selectRun(event.detail);
+    });
+    window.addEventListener("studio-open-manual", event => {
+      if (busy) { event.preventDefault(); return; }
+      if (manualSlug !== event.detail) {
+        storeComposer();
+        manualSlug = event.detail;
+        if (!currentRun) restoreComposer("");
+      }
+      selectRun("",false);
     });
     window.addEventListener("popstate", () => {
       if (location.hash && !new URLSearchParams(location.hash.slice(1)).has("problem")) return;

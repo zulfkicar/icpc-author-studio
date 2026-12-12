@@ -8,6 +8,7 @@ workspaces/
 *.sqlite-shm
 
 # Maintainer-only transcripts, raw captures and development handoffs
+/HANDOFF.md
 /docs/design/captures/
 /docs/design/proposals/
 /docs/design/author-studio/live-openrouter*/

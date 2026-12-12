@@ -937,6 +937,7 @@ def _graph(cfg: dict, saver):
     interrupt_on = {"export_package": {"allowed_decisions": ["approve", "reject"]}}
     if review_writes:
         interrupt_on["write_file"] = {"allowed_decisions": ["approve", "edit", "reject"]}
+    if review_writes or cfg.get("studioFileAssistant"):
         interrupt_on["delete_file"] = {"allowed_decisions": ["approve", "reject"]}
     graph = create_agent(
         model,
@@ -1032,73 +1033,53 @@ def _fallback_models(cfg: dict) -> list[ChatOpenAI]:
 
 
 def list_history(slug: str, chat_id: str) -> list[dict]:
-    """List durable checkpoints for conversation-only restore."""
+    """Read stored checkpoints without creating a model or requiring an API key."""
+    workspace.get_chat(slug, chat_id)
+
     async def _list():
-        cfg = config.load()
-        db = workspace.checkpoint_path(slug)
-        async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
+        async with AsyncSqliteSaver.from_conn_string(str(workspace.checkpoint_path(slug))) as saver:
             await saver.setup()
-            graph, model = _graph(cfg, saver)
-            try:
-                out = []
-                async for snapshot in graph.aget_state_history({"configurable": {"thread_id": chat_id}}):
-                    values = snapshot.values or {}
-                    messages = values.get("messages") or []
-                    users = [item for item in messages if getattr(item, "type", "") == "human"]
-                    out.append({
-                        "checkpointId": (snapshot.config or {}).get("configurable", {}).get("checkpoint_id"),
-                        "createdAt": str(getattr(snapshot, "created_at", "") or ""),
-                        "messages": len(messages),
-                        "lastUser": str(getattr(users[-1], "content", ""))[:300] if users else "",
-                    })
-                    if len(out) >= 100:
-                        break
-                return out
-            finally:
-                try:
-                    await model.async_client.close()
-                except Exception:
-                    pass
+            out = []
+            async for row in saver.alist({"configurable": {"thread_id": chat_id, "checkpoint_ns": ""}}, limit=100):
+                values = row.checkpoint.get("channel_values", {})
+                messages = values.get("messages") or []
+                users = [item for item in messages if getattr(item, "type", "") == "human"]
+                out.append({
+                    "checkpointId": row.checkpoint["id"], "createdAt": row.checkpoint.get("ts", ""),
+                    "messages": len(messages), "lastUser": str(users[-1].content)[:300] if users else "",
+                })
+            return out
     return _run_coro(_list())
 
 
-def restore_history(slug: str, chat_id: str, checkpoint_id: str) -> dict:
-    """Restore the visible transcript to a checkpoint (conversation-only)."""
+def restore_history(slug: str, chat_id: str, checkpoint_id: str, *, copy=False) -> dict:
+    """Studio opens a copy and leaves the original conversation available."""
+    chat = workspace.get_chat(slug, chat_id)
+
     async def _restore():
-        cfg = config.load()
-        db = workspace.checkpoint_path(slug)
-        async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
+        async with AsyncSqliteSaver.from_conn_string(str(workspace.checkpoint_path(slug))) as saver:
             await saver.setup()
-            graph, model = _graph(cfg, saver)
-            try:
-                found = None
-                async for snapshot in graph.aget_state_history({"configurable": {"thread_id": chat_id}}):
-                    cid = (snapshot.config or {}).get("configurable", {}).get("checkpoint_id")
-                    if cid == checkpoint_id:
-                        found = snapshot
-                        break
-                if found is None:
-                    raise FileNotFoundError("Checkpoint not found")
-                values = found.values or {}
-                messages = [item for item in (_from_lc(m) for m in values.get("messages", [])) if item]
-                workspace.save_chat_messages(slug, chat_id, messages)
-                workspace.save_plan(slug, chat_id, _plan_from_todos(values.get("todos") or []))
-                workspace.save_clarifications(slug, chat_id, values.get("clarifications") or [])
+            row = await saver.aget_tuple({"configurable": {"thread_id": chat_id, "checkpoint_ns": "",
+                                                          "checkpoint_id": checkpoint_id}})
+            if row is None:
+                raise FileNotFoundError("Checkpoint not found")
+            values = row.checkpoint.get("channel_values", {})
+            messages = [item for item in (_from_lc(m) for m in values.get("messages", [])) if item]
+            dest = workspace.create_chat(slug, "Copy of " + chat["title"])["id"] if copy else chat_id
+            workspace.save_chat_messages(slug, dest, messages)
+            workspace.save_plan(slug, dest, _plan_from_todos(values.get("todos") or []))
+            workspace.save_clarifications(slug, dest, values.get("clarifications") or [])
+            if not copy:
                 await saver.adelete_thread(chat_id)
-                return {"restored": True, "checkpointId": checkpoint_id, "messages": len(messages)}
-            finally:
-                try:
-                    await model.async_client.close()
-                except Exception:
-                    pass
+            return {"restored": True, "checkpointId": checkpoint_id, "messages": len(messages), "chatId": dest}
     return _run_coro(_restore())
 
 
-def run_turn(slug: str, chat_id: str, user_message: str, emit, cancelled=None, mode=None, selected_context=None) -> dict:
+def run_turn(slug: str, chat_id: str, user_message: str, emit, cancelled=None, mode=None, selected_context=None, *, cfg=None) -> dict:
     winutil.prepare()
     if cancelled is not None and cancelled():
         raise RuntimeError("Cancelled by user")
-    cfg = config.load()
+    cfg = cfg or config.load()
     history = workspace.get_chat(slug, chat_id).get("messages") or []
     try:
         final_text, rounds, usage, interrupts, values = _run_coro(_run_turn_async(
@@ -1125,11 +1106,11 @@ def run_turn(slug: str, chat_id: str, user_message: str, emit, cancelled=None, m
         raise
 
 
-def resume_turn(slug: str, chat_id: str, decisions=None, emit=None, cancelled=None, clarification=None) -> dict:
+def resume_turn(slug: str, chat_id: str, decisions=None, emit=None, cancelled=None, clarification=None, *, cfg=None) -> dict:
     winutil.prepare()
     if cancelled is not None and cancelled():
         raise RuntimeError("Cancelled by user")
-    cfg = config.load()
+    cfg = cfg or config.load()
     resume_value = clarification if clarification is not None else decisions
     final_text, rounds, usage, interrupts, values = _run_coro(_run_turn_async(
         slug, chat_id, "", emit, cfg, None, None, cancelled, resume=resume_value,

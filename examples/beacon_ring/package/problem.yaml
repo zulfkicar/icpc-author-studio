@@ -1,0 +1,6 @@
+name: "Beacon Ring"
+source: "Author Studio example"
+license: "unknown"
+limits:
+  memory: 256
+validation: "default"

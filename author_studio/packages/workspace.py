@@ -121,7 +121,7 @@ def state(slug: str) -> dict:
 def export_filename(slug: str, title: str | None = None) -> str:
     st = state(slug)
     meta = st.get("meta", {})
-    title = title if title is not None else (meta.get("name") if st.get("titleOwner") else "")
+    title = title if title is not None else (meta.get("name") if st.get("titleOwner") or st.get("manual") else "")
     stem = re.sub(r"[\W_]+", "-", unicodedata.normalize("NFKC", title or "").casefold()).strip("-")[:48].rstrip("-")
     return f"{stem or safe_slug(slug)}-domjudge.zip"
 
@@ -159,7 +159,7 @@ def list_workspaces() -> list[dict]:
     return items
 
 
-def create(name: str, idea: str = "", meta: dict | None = None) -> dict:
+def create(name: str, idea: str = "", meta: dict | None = None, *, manual: bool = False) -> dict:
     name = (name or "").strip()
     if not name:
         raise ValueError("A problem name is required")
@@ -171,10 +171,13 @@ def create(name: str, idea: str = "", meta: dict | None = None) -> dict:
         slug = base[:48 - len(suffix)].rstrip("-") + suffix
         counter += 1
     root = WORKSPACES / slug
-    root.mkdir(parents=True)
     meta = dict(meta or {})
     author = str(meta.get("author") or "Author")
-    short = str(meta.get("shortName") or "A")[:4]
+    short = str(meta.get("shortName") or "A")
+    if manual and (not re.fullmatch(r"[A-Za-z0-9]{1,4}", short) or not author.isprintable() or len(author) > 100):
+        raise ValueError("Use a printable author name and a problem label of 1–4 letters or digits.")
+    short = short[:4]
+    root.mkdir(parents=True)
     timelimit = str(meta.get("timeLimit") or "2")
     memory = str(meta.get("memoryMb") or "256")
     source = str(meta.get("source") or "Local practice")
@@ -186,12 +189,12 @@ def create(name: str, idea: str = "", meta: dict | None = None) -> dict:
         values = {
             "{{PROBLEM_NAME}}": latex_text(name) if suffix == ".tex" else json.dumps(name, ensure_ascii=False)[1:-1],
             "{{PROBLEM_ID}}": short,
-            "{{AUTHOR}}": author,
+            "{{AUTHOR}}": latex_text(author) if suffix == ".tex" else json.dumps(author, ensure_ascii=False)[1:-1],
             "{{TIME_LIMIT}}": f"{timelimit} seconds",
             "{{MEMORY_LIMIT}}": f"{memory} MiB",
             "{{SOURCE}}": source,
             "{{LICENSE}}": license_name,
-            "{{RIGHTS_OWNER}}": rights,
+            "{{RIGHTS_OWNER}}": json.dumps(rights, ensure_ascii=False)[1:-1],
             "{{MEMORY_MB}}": memory,
             "{{TIME_LIMIT_SECONDS}}": timelimit,
             "{{SHORT_NAME}}": short,
@@ -215,7 +218,10 @@ def create(name: str, idea: str = "", meta: dict | None = None) -> dict:
     for rel, src in template_files.items():
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(sub(src.read_text("utf-8"), target.suffix).encode("utf-8"))
+        content = sub(src.read_text("utf-8"), target.suffix)
+        if manual and rel.startswith("data/sample/"):
+            content = ""
+        target.write_bytes(content.encode("utf-8"))
 
     for rel in (
         "data/secret/.keep", "submissions/accepted/.keep",
@@ -259,7 +265,8 @@ def create(name: str, idea: str = "", meta: dict | None = None) -> dict:
         "- [ ] Package verification is green",
         "",
     ]
-    (root / "NOTES.md").write_text("\n".join(notes), "utf-8")
+    if not manual:
+        (root / "NOTES.md").write_text("\n".join(notes), "utf-8")
 
     st = {
         "meta": {
@@ -278,6 +285,8 @@ def create(name: str, idea: str = "", meta: dict | None = None) -> dict:
         "limitsMeasured": False,
         "measuredLimits": None,
     }
+    if manual:
+        st["manual"] = True
     _save_state(slug, st)
     _write_json(_state_dir(slug) / "changes.json", [])
     return summary(slug)
@@ -421,6 +430,11 @@ def _record(slug: str, action: str, rel: str, before: str | None, after: str | N
         if len(items) > 400:
             items = items[-400:]
         _write_json(_changes_path(slug), items)
+        if rel.startswith("submissions/accepted/") or (rel.startswith("data/") and rel.endswith(".in")):
+            st = state(slug)
+            if st.get("manual") and st.get("limitsMeasured"):
+                st["limitsMeasured"] = False
+                _save_state(slug, st)
         return entry
 
 
@@ -495,7 +509,7 @@ def problem_title_edits(slug: str, title: str) -> tuple[list, bool]:
 
 
 @contextlib.contextmanager
-def use_problem_title(slug: str, title: str, run_id: str):
+def use_problem_title(slug: str, title: str, run_id: str | None):
     """Apply tracked title edits and restore them if saving the link or run fails."""
     with _LOCK:
         st = state(slug)
@@ -513,6 +527,8 @@ def use_problem_title(slug: str, title: str, run_id: str):
             if meta.get("name") != title or st.get("titleOwner") != run_id:
                 meta["name"] = title
                 st["titleOwner"] = run_id
+                if run_id is None:
+                    st["manual"] = True
                 _save_state(slug, st)
             yield
         except Exception:
@@ -590,6 +606,9 @@ def revert(slug: str, change_id: str) -> dict:
     if later:
         raise ValueError("A newer change exists for this file; revert that one first")
     path = resolve(slug, entry["path"])
+    current = path.read_text("utf-8", errors="replace") if path.is_file() else None
+    if current != (entry.get("after") or "").replace("\r\n", "\n") and not (current is None and entry.get("after") is None):
+        raise SnapshotConflict("The saved file has changed since this edit. Reload changes.")
     if entry["action"] == "delete":
         if entry.get("before") is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1019,6 +1038,9 @@ def apply_hunks(slug: str, change_id: str, selected: list[int] | None = None) ->
         raise ValueError("Change was reverted")
     before = entry.get("before") or ""
     after = entry.get("after") or ""
+    path = resolve(slug, entry["path"])
+    if not path.is_file() or path.read_text("utf-8") != after.replace("\r\n", "\n"):
+        raise SnapshotConflict("A newer edit exists. Review the current file first.")
     hunks = parse_hunks(diff(before, after, entry["path"]))
     if not hunks:
         raise ValueError("No hunks to apply")

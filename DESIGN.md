@@ -1,8 +1,29 @@
 # Author Studio
 
-Author Studio is the default application at `/`. The classic workspace and
-settings are at `/workbench`. The approved interaction and reference source
-material is in the Author Studio design proposal.
+## Manual authoring first
+
+The primary object is a named problem on disk. On an empty installation,
+start with a name, recent packages and an optional conversation. Open the
+statement in the workspace with task, input, output and constraint sections.
+Keep file roles in the tree and the New file dialog. Give test inputs a common
+home for writing, generating, inspecting and running cases. Keep advanced
+investigations in chat and release review in the existing output drawer.
+
+Use the existing teal accent for the current action, neutral canvas for
+navigation, 14px controls and 15px monospace for data. Use native labelled
+fields, visible focus and short descriptive errors. Stack inputs on small
+screens and keep long test output scrollable. Keep unsaved work visible
+across switches. A result always belongs to its saved problem and revision.
+
+AI settings open in a native dialog over the current problem. The sidebar,
+chat setup prompt and command palette share it. Keep the draft, current file
+and selection intact. Show the saved key status without displaying the key.
+Keep the older route compatible with saved installations. All ordinary and
+advanced actions stay in Studio. Use one Workspace tools dialog for secondary
+tasks, with a vertical list on desktop and a labelled selector on narrow
+screens. Keep actions next to the relevant file, test, conversation or result.
+The command palette shares these actions and prioritizes exact matches.
+See [Studio workflows](docs/STUDIO-WORKFLOWS.md) for the full feature map.
 
 ## Product experience refinement
 

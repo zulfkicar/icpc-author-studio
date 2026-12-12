@@ -4,9 +4,11 @@
 
 | Guide | What it covers |
 | --- | --- |
-| [Setup](SETUP.md) | Local install, the scripted sample, providers and data roots |
+| [Setup](SETUP.md) | Local install, manual authoring, the scripted sample, providers and data roots |
+| [Beacon Ring](../examples/beacon_ring/README.md) | Reproduce a wrong answer, generate tests, verify and check the exported ZIP without a model |
+| [Recovery assessment](RECOVERY.md) | First-use blockers, implementation order and manual acceptance checks |
 | [Current design](../DESIGN.md) | Chat, workspace navigation, evidence and release interactions |
-| [Classic workbench](USING.md) | The classic authoring interface and local judging workflow |
+| [Studio workflows](STUDIO-WORKFLOWS.md) | File management, chat, changes, snapshots, permissions, running and release |
 | [Local DOMjudge](DOMJUDGE-LOCAL.md) | Import and judge packages with the pinned local stack |
 | [Local trust boundaries](../SECURITY.md) | Credentials, worker modes and safe handling of saved work |
 

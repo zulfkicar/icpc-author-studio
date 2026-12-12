@@ -58,7 +58,7 @@ def main():
 
         def serve_baseline(handler, path):
             filename = "studio.html" if path == "/" else path.lstrip("/")
-            if filename not in {"studio.html", "studio.css", "engine.js", "studio.js", "studio-navigation.js"}:
+            if filename not in {"studio.html", "studio.css", "engine.js", "studio.js", "studio-navigation.js", "studio-tools.js"}:
                 return original_static(handler, path)
             data = (baseline / filename).read_bytes()
             handler.send_response(200)

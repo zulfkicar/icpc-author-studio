@@ -13,6 +13,7 @@ await withStudioBrowser(base, async ({ send, run, open, shot, browser }) => {
   await open();
   const operator = await run(String.raw`
     check((await json('/api/engine/runs')).runs.length === 0, 'an empty isolated instance is required');
+    click('#manual-chat');
     $('#studio-context-trigger').focus(); click('#studio-context-trigger');
     check($('#studio-context').matches(':popover-open') && $('#studio-context-summary').innerText.includes('No context receipt'), 'unknown context');
     $('#studio-context').hidePopover();

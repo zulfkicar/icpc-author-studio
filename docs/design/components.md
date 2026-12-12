@@ -1,5 +1,23 @@
 # Component inventory and decisions
 
+Workspace tools use the same native dialog, form controls and theme as AI
+settings. The sidebar, Manage, chat and Commands invoke the same views.
+File actions share the saved package revision and editor models. The existing
+runner drawer carries the backend choice, sample results and recent runs.
+No second application, embedded workbench or new frontend library is loaded.
+
+## Recovery · 12 December 2026
+
+Reuse the locally bundled [Monaco editor](https://github.com/microsoft/monaco-editor)
+with its existing MIT notice, the native dialog and form controls, tree,
+job drawer and review UI. Native inputs fit this plain JavaScript project
+and its existing keyboard behavior. A React component stack would duplicate
+the current editor and dialog lifecycle. No new UI dependencies are required.
+
+AI settings use a single native dialog and the existing settings API. A
+separate route would interrupt the editor and introduce a second navigation
+model. The password input is cleared on close.
+
 The application is vanilla HTML, CSS and JavaScript served by `server.py`.
 No frontend framework or package installation was added for this redesign.
 

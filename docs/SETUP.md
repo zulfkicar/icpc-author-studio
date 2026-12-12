@@ -2,8 +2,12 @@
 
 ## Install locally
 
-Use Git and Python 3.13. The sample starts without a provider account, an API
-key, or a judge server.
+Use Git and Python 3.13. Manual authoring works without a provider account,
+an API key or a judge server.
+
+For a short hands-on review from the repository root, run
+`python -I examples/beacon_ring/check.py`. The [Beacon Ring walkthrough](../examples/beacon_ring/README.md)
+opens an isolated working copy and takes it through the real package checks.
 
 On Windows PowerShell, run the following.
 
@@ -25,9 +29,11 @@ python3.13 -m venv .venv
 .venv/bin/python -m author_studio --port 8787
 ```
 
-Open [Author Studio](http://127.0.0.1:8787/) for the chat and workspace. Open
-[Classic workbench](http://127.0.0.1:8787/workbench) for the earlier editor and
-Provider settings. The default bind address is `127.0.0.1`.
+Open [Author Studio](http://127.0.0.1:8787/) for the workspace, chat and
+[AI settings](http://127.0.0.1:8787/#ai-settings). Choose **Workspace tools**
+for file management, changes, history, file-based conversations, MCP access
+and runner preferences. [Find a workflow](STUDIO-WORKFLOWS.md)
+The default bind address is `127.0.0.1`.
 Existing `python server.py` commands and `mcp_server.py` stdio configurations
 continue to work through the root launchers.
 Use `Ctrl+C` in the terminal to stop the app. For an occupied port, start it
@@ -49,6 +55,35 @@ trust boundary before enabling it. `docker compose stop` stops the services.
 The checkout's local state and saved workspaces are mounted into the app.
 [Worker setup and limits](ISOLATE-BACKEND.md) · [Local trust boundaries](../SECURITY.md)
 
+## Author a problem
+
+Use only trusted code and LaTeX on the local server. Studio runs programs on
+your machine. Install [the tools for your languages and PDF output](#install-local-tools-as-needed)
+before verifying a package.
+
+1. Enter a problem name and choose **Create workspace**, or use **Open problem**
+   to reopen a saved workspace. Start another with **New problem**.
+2. In the statement, open **Edit sections**. Write the task, input, output and
+   constraints. **Apply to draft** updates the LaTeX source. Review it and
+   **Save**. Custom LaTeX layouts can be edited directly in the source.
+3. Open the sample `01.in`, write one real case and save it. Use the tree
+   shortcuts or **New file** to add a reference solution, a deliberately wrong
+   solution and an input validator. Save each file. The validator reads standard
+   input and exits with code 42 on valid data.
+4. Add a **Test generator**. It reads a single integer seed on standard input
+   and prints one complete input. In **Tests**, choose a first seed and a count
+   from 1 to 20. Inspect the previews and save the new cases. Rejected cases and
+   existing paths are skipped. You can also write secret inputs by hand.
+5. Use **Build expected answers** to run the saved references. Check the answer
+   files independently. Under **Tests**, use **Run case** to reproduce a result.
+6. In **Verify**, measure the limits, then verify the saved package. Expand a
+   wrong solution's failing case to compare outputs and replay it. Open
+   `problem.pdf` to inspect the actual statement, including its sample.
+7. Use **Export ZIP** to review changes, approve this saved revision, generate
+   the archive and download it. For an existing DOMjudge problem, match its
+   external ID to the downloaded filename without `.zip`. Verify and review
+   again if you edit the files.
+
 ## Try the sample
 
 1. Choose **Commands → Open Canal Bookings sample**. The sample creates a separate synthetic problem and package.
@@ -63,9 +98,11 @@ walkthrough documents exactly which parts were tested.
 
 ## Configure live chat
 
-Open **Provider settings** in Classic workbench. Use your own key, enable live
-Author Studio chat, and restart the server. Choose the provider before starting
-a new conversation. Each run keeps its provider. Provider calls can incur
+Open **AI settings** from the sidebar or Commands, or select **Configure AI**
+in an unconfigured chat. Choose your provider, enter the key, check **Enable
+live AI for new chats** and save. Settings apply to new conversations immediately.
+Running conversations keep their current model and credentials until restart.
+Saving does not send a test message or validate a key with the provider. Provider calls can incur
 charges and send selected chat and artifact context to the configured endpoint.
 
 | Provider | Local settings |
@@ -82,7 +119,7 @@ and simulated worker per conversation. It needs neither switch.
 When using Compose, you can instead copy `.env.example` to `.env` locally and
 fill in the three OpenAI-compatible fields you need. Keep `.env` and the app's
 saved settings local. Compose reads `.env` when creating containers. For a
-native run, use Provider settings or set environment variables in the shell
+native run, use AI settings or set environment variables in the shell
 that starts the server.
 
 The optional `AUTHOR_AGENT_CONTEXT_WINDOWS` map of model capacities is
@@ -106,12 +143,13 @@ using the virtual-environment Python from the install step.
 
 The local worker options and the pinned contest stack are covered in
 [Isolate backend](ISOLATE-BACKEND.md) and [Local DOMjudge](DOMJUDGE-LOCAL.md).
-Manual **Run saved source** uses the host runner. Its result is scoped to the
-source and input shown in the drawer.
+Manual **Run saved source** defaults to the local runner. Configure optional
+services under **Workspace tools → Preferences**. A remote run sends code and
+input to the chosen service. Private saved cases stay local.
 
 | If you see | What to check |
 | --- | --- |
-| The app opens with no live provider | Start the built-in sample or configure your own provider and restart the app. |
+| The app opens with no live provider | Create a manual workspace. Only live chat needs a configured provider. |
 | Run reports a missing compiler | Install the language toolchain on the server's `PATH`, or use a configured worker for supported runs. |
 | The statement PDF is missing | Install the TeX tools and generate it through verification. Poppler enables the inline preview. |
 | Export needs verification or review | Verify the saved files, then approve that exact snapshot in the Export ZIP drawer. |

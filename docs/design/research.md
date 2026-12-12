@@ -1,5 +1,47 @@
 # Research: the proof desk
 
+## Workspace consolidation · 12 December 2026
+
+The same problem setter needs to move between writing, testing, investigating
+and release without changing applications. Compared rendered Studio and the
+older interface, the command lists, HTTP routes and original usage guide.
+The most important gaps were saved conversations and history, resolving an
+individual change, file organization, runner selection and advanced settings.
+The [workflow map](../STUDIO-WORKFLOWS.md) records the decisions. Reuse the
+editor, temporary panels and command search from the existing design. In the
+390px walkthrough the horizontal list clipped the tool names, so the narrow
+layout now uses a labelled selector.
+
+## AI settings follow-up · 12 December 2026
+
+A setter reported losing the Studio interface when opening AI configuration.
+Reproduced the navigation from chat to the classic workbench in Chrome.
+The existing in-place rename dialog and command palette provide the relevant
+interaction pattern. Keep a single provider form in the same window and make
+server overrides visible. The old settings page mixed chat configuration with
+unrelated execution options.
+
+## Manual workflow review · 12 December 2026
+
+The clean-profile walkthrough is in [Recovery](../RECOVERY.md). These are
+desk research and direct application observations. Setter interviews remain
+open. External references were read as text.
+
+- [Refero's Cursor style](https://styles.refero.design/style/4e3b4717-84c8-4599-baaf-a343c3d619b6)
+  suggests understated separators and selective monospace. Keep Studio's
+  contrast and theme controls and leave the editorial display type behind.
+- [Repovive's setter workflow](https://codeforces.com/blog/entry/153754)
+  puts the statement, generators, validators and wrong solutions within reach
+  of the editor. Adopt role-based creation and reproducible generator runs.
+  An always-open assistant would consume space needed for the file and cases.
+- [VS Code](https://code.visualstudio.com/docs/editing/getting-started/userinterface)
+  groups files, editor and results. Reuse the working tree and output drawer.
+  A second set of permanent tool panels would crowd narrow layouts.
+- [Kattis problemtools](https://github.com/Kattis/problemtools) and the
+  [DOMjudge package guide](https://www.domjudge.org/docs/manual/main/problem-format.html)
+  inform the file layout, verification and handoff. Keep the actual package
+  editable and avoid introducing a parallel project format.
+
 Access date for all live checks below: **2026-11-17** (Asia/Karachi). The
 in-app browser relay was paired but its extension was offline, so live inspection
 used headless Chrome, HTTP retrieval and the project's own CDP checks. That is a
@@ -9,7 +51,7 @@ real visual/interaction limitation, not a claim of user testing.
 
 **Observed in the running app and source**
 
-- One private ICPC problem setter, working locally under `C:\Projects\author-agent`.
+- A single ICPC problem setter working in a local checkout.
   The app is loopback-only and single-user; it exposes no account or role system.
 - The workbench already holds problem workspaces, files, a plan pipeline, a
   verification gate, a review queue, a run panel, notes/history and a legacy

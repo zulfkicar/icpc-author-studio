@@ -31,10 +31,13 @@ def _default() -> dict:
     return {"enabled": True, "tools": {name: True for name in DEFAULT_TOOLS}, "roots": ["."], "updatedAt": ""}
 
 
-def state(slug: str) -> dict:
+def state(slug: str, *, create: bool = True) -> dict:
     path = _path(slug)
     if not path.is_file():
-        default = _default()
+        default = ({"enabled": False, "tools": dict(DEFAULT_TOOLS), "roots": ["."], "updatedAt": ""}
+                   if workspace.state(slug).get("manual") else _default())
+        if not create:
+            return default
         path.write_text(json.dumps(default, indent=2) + "\n", "utf-8")
         return default
     try:
@@ -68,7 +71,7 @@ def _clean_roots(value) -> list[str]:
 
 
 def update(slug: str, body: dict) -> dict:
-    current = state(slug)
+    current = state(slug, create=False)
     if "enabled" in body:
         current["enabled"] = bool(body["enabled"])
     if "roots" in body:

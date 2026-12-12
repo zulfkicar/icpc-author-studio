@@ -389,6 +389,46 @@ def _set_limits_in_files(slug: str, time_limit: float, memory_mb: int) -> None:
             workspace.write_text(slug, f"{folder}/problem.en.tex", text, source="verify")
 
 
+def generate_inputs(slug: str, path: str, seed: int, count: int, snapshot: str, cancelled=None) -> dict:
+    """Preview a bounded sequence of generator runs. Saving is an explicit editor action."""
+    root = workspace.ws_path(slug)
+    source = workspace.resolve(slug, path)
+    language = SOLUTION_EXT.get(source.suffix.lower())
+    if not source.is_file() or not source.is_relative_to(root / "generators") or not language:
+        raise ValueError("Choose a saved program in generators/.")
+    if type(count) is not int or not 1 <= count <= 20 or type(seed) is not int or not 0 <= seed <= 2**31 - count:
+        raise ValueError("Use 1–20 cases with nonnegative signed 32-bit seeds.")
+    build = _new_build_dir(slug)
+    compiled = _compile(slug, {"path": path, "absolute": source, "language": language}, build)
+    if not compiled["ok"]:
+        raise ValueError("Generator compilation failed. " + compiled["error"][-1500:])
+    validator = _validator(slug)
+    if validator:
+        check = verification_modes._build_program(
+            slug, validator.path.relative_to(root).as_posix(), build, program=validator)
+        if not check["ok"]:
+            raise ValueError("Validator compilation failed. " + check["error"][-1500:])
+    cases = []
+    deadline = time.monotonic() + 90
+    for value in range(seed, seed + count):
+        _check_cancel(cancelled, deadline)
+        result = _run(compiled["argv"], cwd=root, data=f"{value}\n".encode(), timeout=8)
+        if result["timedOut"] or not result["ok"] or result["returncode"] != 0:
+            raise ValueError(f"Generator failed at seed {value}. " + result["stderr"][-600:].decode("utf-8", "replace"))
+        data = result["stdout"].replace(b"\r\n", b"\n")
+        if not data.strip() or len(data) > 256 * 1024 or b"\x00" in data:
+            raise ValueError(f"Seed {value} must produce a nonempty text case up to 256 KiB.")
+        case = {"seed": value, "input": data.decode("utf-8"), "valid": None, "message": ""}
+        if validator:
+            verdict = winutil.run_captured(check["argv"], cwd=root, data=data, timeout=8)
+            case["valid"] = verdict["ok"] and verdict["returncode"] == 42 and not verdict["timedOut"]
+            if not case["valid"]:
+                case["message"] = verdict["stderr"][-500:].decode("utf-8", "replace") or f"Validator exit {verdict['returncode']}"
+        cases.append(case)
+    workspace.require_snapshot(slug, snapshot)
+    return {"snapshot": snapshot, "generator": path, "cases": cases}
+
+
 def run_source(slug: str, path: str, stdin: str | bytes = "") -> dict:
     """Compile and run an arbitrary code file in the workspace for the user's own testing."""
     target = workspace.resolve(slug, path)
@@ -476,7 +516,30 @@ def run_case(slug: str, rel: str, body: dict, snapshot: str) -> dict:
                 expected = test["answer"].read_bytes().decode("utf-8")
             except UnicodeDecodeError:
                 pass
-    result = run_source(slug, rel, run_input)
+    backend = body.get("backend", "local")
+    if backend == "local":
+        result = run_source(slug, rel, run_input)
+    elif backend in ("isolate", "judge0"):
+        from author_studio import config
+        from author_studio.judging import isolate_client, judge0_adapter
+        if (case and not case.startswith("data/sample/")) or rel.startswith("data/"):
+            raise ValueError("Use the local runner for private tests.")
+        cfg = config.load()
+        endpoint = cfg.get(backend + "Url")
+        if not endpoint or body.get("endpoint") != endpoint:
+            raise ValueError("Check the runner address in Preferences and reopen Run.")
+        if backend == "isolate":
+            remote = isolate_client.run_file(slug, rel, stdin, time_limit=2.0, memory_mb=256, fsize_mb=8)
+            ok = remote.get("status") == "OK" and remote.get("exit") == 0
+        else:
+            remote = judge0_adapter.run_file(slug, rel, stdin, base_url=endpoint, token=cfg.get("judge0Token") or "")
+            ok = remote.get("statusId") == 3
+        result = {"ok": ok, "path": rel, "backend": backend, "status": remote.get("status"),
+                  "stdout": remote.get("stdout") or "", "stderr": remote.get("stderr") or remote.get("message") or "",
+                  "compileOutput": remote.get("compileOutput") or "", "ms": round(float(remote.get("time") or 0) * 1000, 2),
+                  "memory": remote.get("memory"), "exitCode": remote.get("exit"), "stdoutComplete": ok}
+    else:
+        raise ValueError("Choose a supported runner.")
     workspace.require_snapshot(slug, snapshot)
     compared = expected is not None and result["ok"] and result.get("stdoutComplete")
     comparison = None if not compared else {
@@ -485,8 +548,31 @@ def run_case(slug: str, rel: str, body: dict, snapshot: str) -> dict:
     }
     return {**result, "snapshot": snapshot, "sourceHash": source_hash,
             "diagnostics": _source_diagnostics(slug, rel, result["stderr"]),
-            "evidenceSource": "local process", "casePath": case, "stdinHash": hashlib.sha256(run_input).hexdigest(),
+            "evidenceSource": "local process" if backend == "local" else backend,
+            "casePath": case, "stdinHash": hashlib.sha256(run_input).hexdigest(),
             "comparison": comparison}
+
+
+def run_samples(slug, rel, body, snapshot, cancelled):
+    if body.get("backend", "local") != "local":
+        raise ValueError("Choose Local to run all samples.")
+    results = []
+    deadline = time.monotonic() + VERIFY_BUDGET_SECONDS
+    for item in _tests(slug):
+        if item["kind"] != "sample":
+            continue
+        _check_cancel(cancelled, deadline)
+        path = item["input"]
+        if path.stat().st_size > 256 * 1024:
+            raise ValueError("Use Verify for sample files over 256 KiB.")
+        case = path.relative_to(workspace.ws_path(slug)).as_posix()
+        row = run_case(slug, rel, {**body, "casePath": case, "stdin": path.read_text("utf-8")}, snapshot)
+        results.append({"casePath": case, "ok": row["ok"], "ms": row.get("ms"),
+                        "matches": (row.get("comparison") or {}).get("matches"),
+                        "stderr": row["stderr"][:500]})
+    if not results:
+        raise ValueError("Save a sample input first.")
+    return {"path": rel, "snapshot": snapshot, "samples": results}
 
 
 def measure_limits(slug: str, cancelled=None) -> dict:
@@ -658,6 +744,18 @@ def verify(slug: str, write_answers: bool = False, cancelled=None) -> dict:
             "detail": checker_selftest["detail"],
         })
     limit_state = workspace.state(slug)
+    if limit_state.get("manual"):
+        source = root / "problem_statement/problem.en.tex"
+        if source.is_file():
+            text = source.read_text("utf-8", errors="replace")
+            placeholders = ("Describe the task here.", "Describe the input format here.",
+                            "Describe the output format here.", "Replace with the real constraints.",
+                            "Replace with notes, if any.")
+            if any(field in text for field in placeholders):
+                checks.append({"name": "Statement", "status": "fail",
+                               "detail": "Finish the statement using Edit sections and save it before verification."})
+        if statement["status"] == "skip":
+            statement = {"status": "fail", "detail": "Install pdflatex to build and verify the statement PDF."}
     limits_measured = bool(limit_state.get("limitsMeasured"))
     measured = limit_state.get("measuredLimits") or {}
     checks.append({
@@ -705,6 +803,9 @@ def verify(slug: str, write_answers: bool = False, cancelled=None) -> dict:
                 checker_argv, checker_program.contract, test["input"], test["answer"],
                 actual, build_root, flags=checker_program.flags,
             )
+            if result["verdict"] not in ("AC", "WA"):
+                errors.append(f"Checker failed on {test['relative']}: {result['verdict']}")
+                test["checkerFailed"] = True
             return bool(result["ok"])
         return _compare(actual, expected, package.float_tolerance())
 
@@ -808,16 +909,23 @@ def verify(slug: str, write_answers: bool = False, cancelled=None) -> dict:
                           timeout=meta["timeLimitSeconds"] + 0.5)
             verdict = _verdict(result, expected, meta["timeLimitSeconds"], compare=lambda a, e: compare(a, e, test))
             counts[verdict] = counts.get(verdict, 0) + 1
-            if verdict != "AC":
-                kills.append({"test": test["relative"], "verdict": verdict, "kind": test["kind"]})
+            if (verdict in ("WA", "TLE", "RE") and expected is not None and validation.get(test["relative"])
+                    and not test.get("checkerFailed") and (checker_program is None or checker_argv is not None)):
+                kills.append({"test": test["relative"], "verdict": verdict, "kind": test["kind"],
+                              "path": test["input"].relative_to(root).as_posix(),
+                              "actual": result["stdout"][:1200].decode("utf-8", "replace"),
+                              "expected": expected[:1200].decode("utf-8", "replace")})
         if kills:
             first = kills[0]
             negative_results.append({
                 "path": solution["path"], "status": "killed", "test": first["test"],
                 "verdict": first["verdict"], "kind": first["kind"],
                 "secretKill": any(k["kind"] == "secret" for k in kills),
+                "failures": kills,
                 "counts": counts,
             })
+        elif any(count for verdict, count in counts.items() if verdict != "AC") or not tests:
+            negative_results.append({"path": solution["path"], "status": "unresolved", "counts": counts})
         else:
             negative_results.append({"path": solution["path"], "status": "survived", "counts": counts})
             survivors.append(solution["path"])

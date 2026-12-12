@@ -21,6 +21,14 @@
   function render() {
     const words = input.value.normalize("NFKC").toLocaleLowerCase().trim().split(/\s+/);
     const matches = source.filter(row => words.every(word => row.search.includes(word)));
+    const query = words.join(" ");
+    if (query) {
+      const rank = row => {
+        const title = row.title.toLocaleLowerCase();
+        return title === query ? 0 : title.startsWith(query) ? 1 : 2;
+      };
+      matches.sort((a,b) => rank(a) - rank(b));
+    }
     results = matches.slice(0, 50);
     selected = 0;
     list.replaceChildren();
@@ -94,14 +102,17 @@
     const fields = new URLSearchParams(location.hash.slice(1));
     const problem = fields.get("problem") || "", file = fields.get("file") || "";
     const artifact = fields.get("artifact") || "";
+    const workspace = fields.get("workspace") || "";
     return { problem: /^run-[0-9a-f]{12}$/.test(problem) ? problem : "",
+      workspace: /^[a-z0-9-]{1,48}$/.test(workspace) ? workspace : "",
       file: /^[0-9a-f]{24}$/.test(file) ? file : "",
       artifact: /^[a-zA-Z0-9-]{1,100}$/.test(artifact) ? artifact : "" };
   }
 
-  function address({ problem, file, artifact }) {
+  function address({ problem, file, artifact, workspace }) {
     const fields = new URLSearchParams();
     if (problem) fields.set("problem", problem);
+    else if (workspace) fields.set("workspace", workspace);
     if (file) fields.set("file", file);
     if (artifact) fields.set("artifact", artifact);
     return location.pathname + location.search + (fields.size ? "#" + fields : "");
@@ -120,6 +131,7 @@
   }
 
   function category(path) {
+    if (/^generators\//i.test(path)) return "Generators";
     if (/^data\/sample\//i.test(path)) return "Sample cases";
     if (/^data\/secret\//i.test(path)) return "Secret cases";
     if (/^data\//i.test(path)) return "Other case files";

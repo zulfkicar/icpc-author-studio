@@ -57,7 +57,7 @@ def _ensure() -> None:
     WORKSPACES.mkdir(parents=True, exist_ok=True)
 
 
-def load() -> dict:
+def _saved_settings() -> dict:
     _ensure()
     data = dict(DEFAULTS)
     try:
@@ -68,6 +68,11 @@ def load() -> dict:
         pass
     except (ValueError, OSError):
         pass
+    return data
+
+
+def load() -> dict:
+    data = _saved_settings()
     api_key = os.environ.get("AUTHOR_AGENT_API_KEY")
     base_url = os.environ.get("AUTHOR_AGENT_BASE_URL")
     model = os.environ.get("AUTHOR_AGENT_MODEL")
@@ -77,9 +82,10 @@ def load() -> dict:
         data["baseUrl"] = base_url
     if model:
         data["model"] = model
-    isolate_url = os.environ.get("AUTHOR_AGENT_ISOLATE_URL")
-    if isolate_url:
-        data["isolateUrl"] = isolate_url
+    for name, field in (("ISOLATE_URL", "isolateUrl"), ("ISOLATE_TOKEN", "isolateToken"),
+                        ("JUDGE0_URL", "judge0Url"), ("JUDGE0_TOKEN", "judge0Token")):
+        if value := os.environ.get("AUTHOR_AGENT_" + name):
+            data[field] = value
     max_rounds = os.environ.get("AUTHOR_AGENT_MAX_TOOL_ROUNDS")
     if max_rounds:
         try:
@@ -103,8 +109,8 @@ def load() -> dict:
 
 def save(update: dict) -> dict:
     with _LOCK:
-        data = load()
-        for key in ("baseUrl", "model", "apiKey", "opencodeApiKey", "openrouterApiKey", "openrouterModel", "engineLiveModel", "temperature", "maxToolRounds", "reviewWrites", "contextBudgetTokens", "modelWindowTokens", "maxOutputTokens", "summaryTriggerTokens", "summaryKeepMessages", "inputPricePerMillion", "outputPricePerMillion", "fallbackModel", "fallbackBaseUrl", "fallbackApiKey", "fallbackModelWindowTokens", "maxRetries", "requestTimeoutSeconds", "judge0Url", "judge0Token"):
+        data = _saved_settings()
+        for key in DEFAULTS:
             if key in update and update[key] is not None:
                 data[key] = update[key]
         data["temperature"] = max(0.0, min(2.0, float(data.get("temperature", 0.2))))
@@ -118,7 +124,7 @@ def redact(value) -> str:
     """Remove provider keys and obvious key-shaped tokens from diagnostics."""
     text = str(value)
     data = load()
-    for field in ("apiKey", "fallbackApiKey", "opencodeApiKey", "openrouterApiKey"):
+    for field in ("apiKey", "fallbackApiKey", "opencodeApiKey", "openrouterApiKey", "judge0Token", "isolateToken"):
         key = data.get(field)
         if key and len(str(key)) >= 8:
             text = text.replace(str(key), "[REDACTED_API_KEY]")

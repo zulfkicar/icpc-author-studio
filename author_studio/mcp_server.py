@@ -40,7 +40,7 @@ TOOLS = [
     },
     {
         "name": "read_report",
-        "description": "Read the last deterministic verification report.",
+        "description": "Read the verification summary, counts and release status. Private outputs stay in Studio.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -70,17 +70,20 @@ def _roots(slug: str, consent: dict) -> list[pathlib.Path]:
     roots = []
     for item in consent.get("roots") or ["."]:
         try:
-            roots.append(workspace.resolve(slug, str(item)))
+            roots.append(workspace.ws_path(slug) if item == "." else workspace.resolve(slug, str(item)))
         except (ValueError, FileNotFoundError):
             continue
-    return roots or [workspace.ws_path(slug)]
+    return roots
 
 
 def _safe_path(slug: str, path: str, consent: dict) -> str:
     rel = str(path or "").replace("\\", "/").lstrip("/")
-    if rel.startswith("data/secret/") or rel.endswith(".ans"):
+    if rel.lower().startswith("data/secret/") or rel.lower().endswith(".ans"):
         raise ValueError("Secret test data is not exposed over MCP")
     target = workspace.resolve(slug, rel)
+    canonical = target.relative_to(workspace.ws_path(slug)).as_posix().lower()
+    if canonical.startswith("data/secret/") or canonical.endswith(".ans"):
+        raise ValueError("Secret test data is not exposed over MCP")
     for root in _roots(slug, consent):
         if target == root or root in target.parents:
             return rel
@@ -89,7 +92,7 @@ def _safe_path(slug: str, path: str, consent: dict) -> str:
 
 def _visible(slug: str, path: str, consent: dict) -> bool:
     rel = str(path or "").replace("\\", "/")
-    if rel.startswith("data/secret/") or rel.endswith(".ans"):
+    if rel.lower().startswith("data/secret/") or rel.lower().endswith(".ans"):
         return False
     try:
         _safe_path(slug, rel, consent)
@@ -130,12 +133,16 @@ def call(slug: str, name: str, args: dict, consent: dict):
     if name == "list_tests":
         rows = workspace.tree(slug)
         return {
-            "sample": [r["path"] for r in rows if r["path"].startswith("data/sample/") and r["path"].endswith(".in")],
+            "sample": [r["path"] for r in rows if r["path"].startswith("data/sample/") and r["path"].endswith(".in")
+                       and _visible(slug, r["path"], consent)],
             "secretCount": sum(1 for r in rows if r["path"].startswith("data/secret/") and r["path"].endswith(".in")),
         }
     if name == "read_report":
         info = workspace.summary(slug)
-        return {**(info.get("lastReport") or {"status": "none"}), "workflow": info["workflow"]}
+        report = info.get("lastReport") or {"status": "none"}
+        # Only expose the report summary. Per-case diagnostics include private answers.
+        return {**{key: report[key] for key in ("status", "at", "counts", "snapshot") if key in report},
+                "workflow": info["workflow"]}
     raise ValueError(f"Unknown tool: {name}")
 
 

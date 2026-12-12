@@ -19,7 +19,7 @@ PROVIDER_QUOTA_MESSAGE = "The saved provider has no available credits. Restore p
 PROVIDER_AUTH = "provider_auth"
 PROVIDER_ERRORS = {
     PROVIDER_QUOTA: PROVIDER_QUOTA_MESSAGE,
-    PROVIDER_AUTH: "The provider rejected the saved API key. Update it in Provider settings and restart Author Studio.",
+    PROVIDER_AUTH: "The provider rejected the saved API key. Update it in AI settings and start a new conversation.",
 }
 
 
