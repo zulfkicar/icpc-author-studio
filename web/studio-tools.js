@@ -16,7 +16,7 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
   const input = (value = "", type = "text") => Object.assign(node("input"), { type, value });
   const check = on => Object.assign(input("", "checkbox"), { checked: !!on });
   const details = label => { const d = node("details"); d.append(node("summary", label)); return d; };
-  function confirm(title, detail, action) {
+  function confirmWorkspaceAction(title, detail, action) {
     $("tool-question").textContent = title;
     $("tool-detail").textContent = detail;
     $("tool-accept").textContent = action;
@@ -109,14 +109,14 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
         const path = list.value, newPath = target.value.trim();
         if (!path || !newPath || path === newPath) throw new Error("Enter a different destination path.");
         guard(path); guard(newPath);
-        if (await confirm("Move this entry?", path + " → " + newPath + ". Update any references to this path.", "Move")) {
+        if (await confirmWorkspaceAction("Move this entry?", path + " → " + newPath + ". Update any references to this path.", "Move")) {
           await update("/files", { path, newPath, expectedSnapshot: info.snapshot }, "PATCH", { path, newPath });
         }
       }), action("Delete…", async () => {
         const path = list.value;
         if (!selected()) return;
         guard(path);
-        if (await confirm("Delete " + path + "?", selected().type === "dir" ?
+        if (await confirmWorkspaceAction("Delete " + path + "?", selected().type === "dir" ?
           "This permanently removes this folder and all its contents." : "This removes the saved file from this workspace.", "Delete")) {
           await update("/files?path=" + encodeURIComponent(path) + "&snapshot=" + info.snapshot, undefined, "DELETE");
         }
@@ -131,7 +131,7 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
     if (!changes.length) box.append(text("No edits recorded yet."));
     if (unreviewed.length) box.append(action("Revert unreviewed edits…", async () => {
       guard();
-      if (!await confirm("Revert " + unreviewed.length + " edits?", "This includes newly added files. Stop at the first conflict.", "Revert edits")) return;
+      if (!await confirmWorkspaceAction("Revert " + unreviewed.length + " edits?", "This includes newly added files. Stop at the first conflict.", "Revert edits")) return;
       let snapshot = info.snapshot;
       try {
         for (const c of unreviewed) {
@@ -174,11 +174,11 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
             });
             d.append(action("Keep selected hunks", async () => {
               const selected = picks.flatMap((pick, index) => pick.checked ? [index] : []);
-              if (await confirm("Apply this selection?", "Unselected hunks in " + c.path + " will be reverted.", "Apply selection")) await save("/apply-hunks", { selected });
+              if (await confirmWorkspaceAction("Apply this selection?", "Unselected hunks in " + c.path + " will be reverted.", "Apply selection")) await save("/apply-hunks", { selected });
             }));
           }
           d.append(action("Revert edit…", async () => {
-            if (await confirm("Revert this edit?", c.before == null ? "This removes the new file " + c.path : "Return " + c.path + " to its previous contents.", "Revert")) await save("/revert");
+            if (await confirmWorkspaceAction("Revert this edit?", c.before == null ? "This removes the new file " + c.path : "Return " + c.path + " to its previous contents.", "Revert")) await save("/revert");
           }));
         } catch (ex) { d.dataset.loaded = ""; d.append(text(ex.message, "warning")); }
       };
@@ -234,7 +234,7 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
         const value = control.type === "number" ? control.valueAsNumber : control.type === "checkbox" ? control.checked : control.value.trim();
         if (value !== s[name] && (s[name] !== undefined || value)) update[name] = value;
       }
-      if (Object.keys(update).some(k => k.startsWith("clear")) && !await confirm("Remove saved credentials?", "This affects all workspaces on this server.", "Remove and save")) return;
+      if (Object.keys(update).some(k => k.startsWith("clear")) && !await confirmWorkspaceAction("Remove saved credentials?", "This affects all workspaces on this server.", "Remove and save")) return;
       if (update.fallbackBaseUrl && !update.fallbackApiKey) throw new Error("Enter a separate key for the new fallback endpoint.");
       await api("/api/settings", update);
       window.dispatchEvent(new Event("studio-provider-saved"));
@@ -295,7 +295,7 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
       }));
     for (const s of snapshots) box.append(row(text(s.at + " · " + Math.ceil(s.size/1024) + " KiB"), action("Restore files…", async () => {
       guard();
-      if (!await confirm("Replace this problem’s files?", "Restore " + s.at + ". Files added since then will be removed. This cannot be undone without another snapshot.", "Restore files")) return;
+      if (!await confirmWorkspaceAction("Replace this problem’s files?", "Restore " + s.at + ". Files added since then will be removed. This cannot be undone without another snapshot.", "Restore files")) return;
       await request("/snapshots/restore", { chatId:id, snapshotId:s.id, expectedSnapshot:state.info.snapshot });
       await syncFiles(slug); await show("history");
     })));
@@ -316,7 +316,7 @@ window.setupWorkspaceTools = function ({ state, api, packageApi, active, local, 
     manage.append(field("Name",name),row(action("Rename chat", async () => {
       await request(chatPath, {title:name.value.trim()}, "PATCH"); await show("chats");
     }),action("Delete chat…", async () => {
-      if (!await confirm("Delete this chat?", "This permanently removes “" + data.title + "” and its conversation history.", "Delete")) return;
+      if (!await confirmWorkspaceAction("Delete this chat?", "This permanently removes “" + data.title + "” and its conversation history.", "Delete")) return;
       await request(chatPath, undefined, "DELETE"); local.write(key,null); await show("chats");
     },"danger")));
     box.append(row(action("New chat", async () => {
